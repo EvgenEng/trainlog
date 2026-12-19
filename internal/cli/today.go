@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -14,7 +15,10 @@ import (
 )
 
 func newTodayCmd(s *session) *cobra.Command {
-	var day string
+	var (
+		day string
+		ids bool
+	)
 
 	cmd := &cobra.Command{
 		Use:     "today",
@@ -40,15 +44,16 @@ func newTodayCmd(s *session) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return printDay(cmd.OutOrStdout(), date, today, records)
+			return printDay(cmd.OutOrStdout(), date, today, records, ids)
 		},
 	}
 	cmd.Flags().VarP(namedString{&day, "date"}, "date", "d", "показать другой день: вчера, 18.12, 2026-12-18")
+	cmd.Flags().BoolVar(&ids, "ids", false, "показать номера записей для edit и delete")
 
 	return cmd
 }
 
-func printDay(w io.Writer, date, today workout.Date, records []storage.Record) error {
+func printDay(w io.Writer, date, today workout.Date, records []storage.Record, ids bool) error {
 	if len(records) == 0 {
 		var when string
 		switch date {
@@ -64,22 +69,27 @@ func printDay(w io.Writer, date, today workout.Date, records []storage.Record) e
 	}
 
 	fmt.Fprintf(w, "%s\n\n", dayTitle(date, today))
-	if err := writeEntries(w, records); err != nil {
+	if err := writeEntries(w, records, ids); err != nil {
 		return err
 	}
 	_, err := fmt.Fprintf(w, "\nИтого: %s\n", summarize(records))
 	return err
 }
 
-// writeEntries prints records as an aligned table, one entry per line.
-func writeEntries(w io.Writer, records []storage.Record) error {
+// writeEntries prints records as an aligned table, one entry per line,
+// optionally prefixed with entry numbers.
+func writeEntries(w io.Writer, records []storage.Record, ids bool) error {
 	tw := tabwriter.NewWriter(w, 0, 0, 3, ' ', 0)
 	for _, r := range records {
 		weight := ""
 		if r.Weight > 0 {
 			weight = r.Weight.String()
 		}
-		fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\n", r.Exercise, weight, r.FormatSets(), strings.Join(totals(r.Entry), "\t"))
+		id := ""
+		if ids {
+			id = "#" + strconv.FormatInt(r.ID, 10) + "\t"
+		}
+		fmt.Fprintf(tw, "  %s%s\t%s\t%s\t%s\n", id, r.Exercise, weight, r.FormatSets(), strings.Join(totals(r.Entry), "\t"))
 	}
 	return tw.Flush()
 }

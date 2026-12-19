@@ -13,7 +13,10 @@ import (
 const maxLogDays = 3660
 
 func newLogCmd(s *session) *cobra.Command {
-	var days int
+	var (
+		days int
+		ids  bool
+	)
 
 	cmd := &cobra.Command{
 		Use:     "log",
@@ -38,17 +41,18 @@ func newLogCmd(s *session) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return printLog(cmd.OutOrStdout(), days, today, records)
+			return printLog(cmd.OutOrStdout(), days, today, records, ids)
 		},
 	}
 	cmd.Flags().IntVarP(&days, "days", "n", 7, "за сколько последних дней показать, включая сегодня")
+	cmd.Flags().BoolVar(&ids, "ids", false, "показать номера записей для edit и delete")
 
 	return cmd
 }
 
 // printLog prints records day by day, oldest first, so the latest day ends
 // up next to the prompt. records must be sorted by date.
-func printLog(w io.Writer, days int, today workout.Date, records []storage.Record) error {
+func printLog(w io.Writer, days int, today workout.Date, records []storage.Record, ids bool) error {
 	period := "За " + countOf(days, "день", "дня", "дней")
 	if len(records) == 0 {
 		_, err := fmt.Fprintf(w, "%s записей нет.\n", period)
@@ -58,7 +62,7 @@ func printLog(w io.Writer, days int, today workout.Date, records []storage.Recor
 	groups := groupByDate(records)
 	for _, g := range groups {
 		fmt.Fprintln(w, dayTitle(g[0].Date, today))
-		if err := writeEntries(w, g); err != nil {
+		if err := writeEntries(w, g, ids); err != nil {
 			return err
 		}
 		fmt.Fprintf(w, "  Итого: %s\n\n", summarize(g))

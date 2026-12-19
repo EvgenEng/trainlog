@@ -67,6 +67,7 @@ func newRecordsCmd(s *session) *cobra.Command {
 		Short:   "Личные рекорды",
 		Example: `  trainlog records
   trainlog records махи`,
+		ValidArgsFunction: completeExercises(s, 1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			store, err := s.openStore(cmd.Context())
 			if err != nil {
@@ -149,6 +150,7 @@ func newRenameCmd(s *session) *cobra.Command {
 Названия из нескольких слов берите в кавычки.`,
 		Example: `  trainlog rename свинг махи
   trainlog rename "гоблет присед" "присед с гирей"`,
+		ValidArgsFunction: completeExercises(s, 2),
 		Args: func(_ *cobra.Command, args []string) error {
 			if len(args) != 2 {
 				return errors.New(`нужно два названия: старое и новое; названия из нескольких слов берите в кавычки, например: trainlog rename "гоблет присед" "присед с гирей"`)

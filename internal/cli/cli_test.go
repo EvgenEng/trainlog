@@ -38,8 +38,14 @@ func newCLI(t *testing.T) *cli {
 
 func (c *cli) run(args ...string) (code int, stdout, stderr string) {
 	c.t.Helper()
+	return c.runIn("", args...)
+}
+
+// runIn runs a command with input as what the user types.
+func (c *cli) runIn(input string, args ...string) (code int, stdout, stderr string) {
+	c.t.Helper()
 	var out, errOut bytes.Buffer
-	code = run(context.Background(), c.app, args, &out, &errOut)
+	code = run(context.Background(), c.app, args, strings.NewReader(input), &out, &errOut)
 	return code, out.String(), errOut.String()
 }
 
@@ -68,7 +74,7 @@ func (c *cli) fail(args ...string) string {
 
 func TestRunUsesRealEnvironment(t *testing.T) {
 	var out bytes.Buffer
-	if code := Run(context.Background(), []string{"version", "--short"}, &out, &out); code != 0 {
+	if code := Run(context.Background(), []string{"version", "--short"}, strings.NewReader(""), &out, &out); code != 0 {
 		t.Fatalf("exit code %d: %s", code, out.String())
 	}
 }
@@ -214,13 +220,13 @@ func TestCheck(t *testing.T) {
 
 func TestHelpIsLocalized(t *testing.T) {
 	out := newCLI(t).ok("--help")
-	for _, s := range []string{"Использование:", "Команды:", "add", "today", "log", "week", "month", "records", "exercises", "rename", "export", "undo", "check", "показать справку", "--db file"} {
+	for _, s := range []string{"Использование:", "Команды:", "add", "today", "log", "week", "month", "records", "exercises", "rename", "export", "backup", "edit", "delete", "undo", "check", "показать справку", "--db file"} {
 		if !strings.Contains(out, s) {
 			t.Errorf("help lacks %q:\n%s", s, out)
 		}
 	}
-	if strings.Contains(out, "completion") {
-		t.Errorf("completion command should be hidden:\n%s", out)
+	if !strings.Contains(out, "completion") {
+		t.Errorf("completion command should be listed:\n%s", out)
 	}
 }
 
@@ -641,5 +647,172 @@ func TestExport(t *testing.T) {
 		if got := c.fail(tt.args...); !strings.Contains(got, tt.want) {
 			t.Errorf("%v: %q, want it to contain %q", tt.args, got, tt.want)
 		}
+	}
+}
+
+// seedIDs adds entries #1–#3 and returns the harness.
+func seedIDs(t *testing.T) *cli {
+	t.Helper()
+	c := newCLI(t)
+	c.ok("add", "-d", "вчера", "махи", "16", "5x20")
+	c.ok("add", "мхаи", "16", "3x10")
+	c.ok("add", "планка", "3x60s")
+	return c
+}
+
+func TestIDs(t *testing.T) {
+	c := seedIDs(t)
+	want := "Сегодня, суббота, 19 декабря\n" +
+		"\n" +
+		"  #2   мхаи     16 кг   3×10      30 повторов   объём 480 кг\n" +
+		"  #3   планка           3×1 мин   3 мин\n" +
+		"\n" +
+		"Итого: 2 упражнения, 30 повторов, объём 480 кг, время 3 мин\n"
+	if got := c.ok("today", "--ids"); got != want {
+		t.Errorf("today --ids:\n%s\nwant:\n%s", got, want)
+	}
+	if got := c.ok("log", "--ids"); !strings.Contains(got, "  #1   махи   16 кг") {
+		t.Errorf("log --ids:\n%s", got)
+	}
+}
+
+func TestDelete(t *testing.T) {
+	c := seedIDs(t)
+
+	for _, answer := range []string{"н\n", "\n", "", "может быть\n"} {
+		code, stdout, _ := c.runIn(answer, "delete", "1", "#3")
+		if code != 0 || !strings.HasSuffix(stdout, "Отменено, ничего не удалено.\n") {
+			t.Errorf("answer %q: exit %d, stdout:\n%s", answer, code, stdout)
+		}
+	}
+	if got := c.ok("log"); !strings.Contains(got, "3 упражнения") {
+		t.Fatalf("a declined delete removed entries:\n%s", got)
+	}
+
+	want := "Будут удалены:\n" +
+		"  #1, вчера: махи, 16 кг, 5×20 — 100 повторов, объём 1600 кг\n" +
+		"  #3, сегодня: планка, 3×1 мин — 3 мин\n" +
+		"Удалить? [д/Н] Удалено: 2 записи\n"
+	if code, got, stderr := c.runIn("Да\n", "delete", "1", "#3", "1"); code != 0 || got != want {
+		t.Errorf("confirmed delete: exit %d, stderr %q\n%s\nwant:\n%s", code, stderr, got, want)
+	}
+
+	if got := c.ok("delete", "2", "--yes"); got != "Будет удалена:\n  #2, сегодня: мхаи, 16 кг, 3×10 — 30 повторов, объём 480 кг\nУдалено: 1 запись\n" {
+		t.Errorf("delete --yes:\n%s", got)
+	}
+	if got := c.ok("log"); got != "За 7 дней записей нет.\n" {
+		t.Errorf("log after deletes: %q", got)
+	}
+}
+
+func TestDeleteChecksAllNumbersFirst(t *testing.T) {
+	c := seedIDs(t)
+
+	code, _, stderr := c.runIn("д\n", "delete", "1", "77")
+	if code != 1 || !strings.Contains(stderr, "записи #77 нет") {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+	if got := c.ok("log"); !strings.Contains(got, "махи") {
+		t.Errorf("entry #1 was deleted despite the bad number:\n%s", got)
+	}
+
+	for _, args := range [][]string{{"delete"}, {"delete", "abc"}, {"delete", "0"}, {"delete", "-5"}} {
+		c.fail(args...)
+	}
+}
+
+func TestEdit(t *testing.T) {
+	c := seedIDs(t)
+
+	tests := []struct {
+		args []string
+		want string
+	}{
+		{
+			[]string{"edit", "2", "махи", "16", "3x15"},
+			"Было:  #2, сегодня: мхаи, 16 кг, 3×10 — 30 повторов, объём 480 кг\n" +
+				"Стало: #2, сегодня: махи, 16 кг, 3×15 — 45 повторов, объём 720 кг\n",
+		},
+		{
+			[]string{"edit", "#3", "--date", "вчера"},
+			"Было:  #3, сегодня: планка, 3×1 мин — 3 мин\n" +
+				"Стало: #3, вчера: планка, 3×1 мин — 3 мин\n",
+		},
+		{
+			[]string{"edit", "3", "планка", "90s", "-d", "17.12"},
+			"Было:  #3, вчера: планка, 3×1 мин — 3 мин\n" +
+				"Стало: #3, 17 декабря: планка, 1 мин 30 с — 1 мин 30 с\n",
+		},
+	}
+	for _, tt := range tests {
+		if got := c.ok(tt.args...); got != tt.want {
+			t.Errorf("%v:\n%s\nwant:\n%s", tt.args, got, tt.want)
+		}
+	}
+
+	if got := c.ok("exercises"); strings.Contains(got, "мхаи") {
+		t.Errorf("misspelled exercise survived the edit:\n%s", got)
+	}
+
+	errs := []struct {
+		args []string
+		want string
+	}{
+		{[]string{"edit"}, "укажите номер"},
+		{[]string{"edit", "2"}, "укажите новую запись"},
+		{[]string{"edit", "x", "махи", "10"}, "не номер записи"},
+		{[]string{"edit", "99", "махи", "10"}, "записи #99 нет"},
+		{[]string{"edit", "2", "махи", "5y20"}, "не понимаю подходы"},
+		{[]string{"edit", "2", "--date", "2026-12-25"}, "будущую дату"},
+	}
+	for _, tt := range errs {
+		if got := c.fail(tt.args...); !strings.Contains(got, tt.want) {
+			t.Errorf("%v: %q, want it to contain %q", tt.args, got, tt.want)
+		}
+	}
+}
+
+func TestBackup(t *testing.T) {
+	c := seedIDs(t)
+	db := c.app.getenv(dbEnv)
+
+	got := c.ok("backup")
+	wantPath := filepath.Join(filepath.Dir(db), "backups", "trainlog-2026-12-19-180000.db")
+	if got != "Резервная копия сохранена: "+wantPath+"\n" {
+		t.Errorf("backup: %q", got)
+	}
+	if _, err := os.Stat(wantPath); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.ok("--db", wantPath, "log"); !strings.Contains(got, "3 упражнения") {
+		t.Errorf("backup does not contain the entries:\n%s", got)
+	}
+
+	custom := filepath.Join(t.TempDir(), "копия.db")
+	c.ok("backup", "-o", custom)
+	if got := c.fail("backup", "-o", custom); !strings.Contains(got, "уже существует") {
+		t.Errorf("overwrite: %q", got)
+	}
+}
+
+func TestCompletion(t *testing.T) {
+	c := seedIDs(t)
+
+	got := c.ok("__complete", "records", "")
+	if !strings.HasPrefix(got, "махи\nмхаи\nпланка\n:4\n") {
+		t.Errorf("records completion:\n%s", got)
+	}
+	if got := c.ok("__complete", "rename", "махи", ""); !strings.HasPrefix(got, "махи\n") {
+		t.Errorf("rename target completion:\n%s", got)
+	}
+	if got := c.ok("__complete", "rename", "a", "b", ""); !strings.HasPrefix(got, ":4\n") {
+		t.Errorf("completion past the last argument:\n%s", got)
+	}
+
+	if got := c.ok("completion", "powershell"); !strings.Contains(got, "Register-ArgumentCompleter") {
+		t.Errorf("powershell script looks wrong:\n%.200s", got)
+	}
+	if got := c.ok("help", "completion", "powershell"); !strings.Contains(got, "notepad $PROFILE") {
+		t.Errorf("powershell help is not localized:\n%s", got)
 	}
 }

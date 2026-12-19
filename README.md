@@ -60,6 +60,10 @@ trainlog today
 | `trainlog exercises` | список упражнений и когда каждое делали последний раз |
 | `trainlog rename <старое> <новое>` | переименовать упражнение; если новое имя занято, объединить два в одно |
 | `trainlog export` | выгрузить дневник в CSV для Excel или Google Таблиц |
+| `trainlog backup` | сохранить резервную копию базы |
+| `trainlog completion powershell` | скрипт автодополнения по Tab |
+| `trainlog edit <номер> [запись]` | исправить запись; `--date` переносит её на другой день |
+| `trainlog delete <номер>...` | удалить записи по номерам (с подтверждением, `--yes` без него) |
 | `trainlog undo` | удалить последнюю добавленную запись |
 | `trainlog check <запись>` | показать, как программа поймёт запись, ничего не сохраняя |
 
@@ -86,6 +90,27 @@ trainlog today
 
 Название упражнения может быть любым. Первое написание становится основным: после `Махи` запись `махи` попадёт в то же упражнение. Если новое название похоже на существующее (`мхаи` и `махи`), программа подскажет, как исправить опечатку.
 
+### Исправление записей
+
+Номера записей показывает флаг `--ids`:
+
+```sh
+trainlog log --ids
+trainlog edit 42 махи 16 5x15      # заменить запись
+trainlog edit 42 --date вчера      # перенести на другой день
+trainlog delete 42 43              # удалить, с подтверждением
+```
+
+### Автодополнение по Tab
+
+В PowerShell:
+
+```powershell
+trainlog completion powershell | Out-String | Invoke-Expression
+```
+
+Tab подставляет команды, флаги и названия ваших упражнений: `trainlog records ма` → `trainlog records махи`. Чтобы автодополнение работало в каждом новом окне, добавьте эту строку в профиль: `notepad $PROFILE`. Для bash, zsh и fish: `trainlog help completion`.
+
 ### Экспорт
 
 ```sh
@@ -104,7 +129,9 @@ trainlog export --per-set --standard -o sets.csv   # по строке на по
 - Linux: `~/.config/trainlog/trainlog.db`
 - macOS: `~/Library/Application Support/trainlog/trainlog.db`
 
-Другой файл можно указать флагом `--db` или переменной окружения `TRAINLOG_DB`. Для резервной копии достаточно скопировать этот файл.
+Другой файл можно указать флагом `--db` или переменной окружения `TRAINLOG_DB`.
+
+Резервная копия: `trainlog backup` сохраняет согласованную копию в папку `backups` рядом с базой, `trainlog backup -o D:\Backup\trainlog.db` — в указанное место. Копию можно делать в любой момент. Для восстановления скопируйте файл копии на место `trainlog.db`, удалив рядом `trainlog.db-wal` и `trainlog.db-shm`.
 
 ## Разработка
 

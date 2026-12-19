@@ -34,16 +34,9 @@ func (s *Store) Add(ctx context.Context, date workout.Date, e workout.Entry) (Re
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	var exerciseID int64
-	var name string
-	err = tx.QueryRowContext(ctx, `
-		INSERT INTO exercises (key, name, created_at) VALUES (?, ?, ?)
-		ON CONFLICT (key) DO UPDATE SET key = excluded.key
-		RETURNING id, name`,
-		workout.ExerciseKey(e.Exercise), e.Exercise, now.Format(timestampLayout),
-	).Scan(&exerciseID, &name)
+	exerciseID, name, err := upsertExercise(ctx, tx, e.Exercise, now)
 	if err != nil {
-		return Record{}, fmt.Errorf("add entry: save exercise: %w", err)
+		return Record{}, fmt.Errorf("add entry: %w", err)
 	}
 
 	res, err := tx.ExecContext(ctx, `
@@ -67,6 +60,21 @@ func (s *Store) Add(ctx context.Context, date workout.Date, e workout.Entry) (Re
 
 	e.Exercise = name
 	return Record{ID: id, LoggedAt: now, Dated: workout.Dated{Date: date, Entry: e}}, nil
+}
+
+// upsertExercise returns the exercise with the same key as name, creating
+// it if needed, together with its canonical spelling.
+func upsertExercise(ctx context.Context, tx *sql.Tx, name string, now time.Time) (id int64, canonical string, err error) {
+	err = tx.QueryRowContext(ctx, `
+		INSERT INTO exercises (key, name, created_at) VALUES (?, ?, ?)
+		ON CONFLICT (key) DO UPDATE SET key = excluded.key
+		RETURNING id, name`,
+		workout.ExerciseKey(name), name, now.Format(timestampLayout),
+	).Scan(&id, &canonical)
+	if err != nil {
+		return 0, "", fmt.Errorf("save exercise: %w", err)
+	}
+	return id, canonical, nil
 }
 
 func insertSets(ctx context.Context, tx *sql.Tx, entryID int64, sets []workout.Set) error {
@@ -191,47 +199,6 @@ func scanSet(rows *sql.Rows) (entryID int64, set workout.Set, err error) {
 	}
 	set.Duration = time.Duration(seconds) * time.Second
 	return entryID, set, nil
-}
-
-// DeleteLast removes the most recently added entry and returns it.
-// An exercise left without entries is removed too, so that a typo undone
-// right away does not linger in the list of exercises.
-// It returns ErrNotFound when there are no entries.
-func (s *Store) DeleteLast(ctx context.Context) (Record, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return Record{}, fmt.Errorf("delete last entry: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	r, exerciseID, err := scanRecord(tx.QueryRowContext(ctx, selectRecord+` ORDER BY e.id DESC LIMIT 1`))
-	if errors.Is(err, sql.ErrNoRows) {
-		return Record{}, ErrNotFound
-	}
-	if err != nil {
-		return Record{}, fmt.Errorf("delete last entry: %w", err)
-	}
-
-	if r.Sets, err = entrySets(ctx, tx, r.ID); err != nil {
-		return Record{}, fmt.Errorf("delete last entry: %w", err)
-	}
-
-	if _, err := tx.ExecContext(ctx, `DELETE FROM entries WHERE id = ?`, r.ID); err != nil {
-		return Record{}, fmt.Errorf("delete last entry: %w", err)
-	}
-	_, err = tx.ExecContext(ctx, `
-		DELETE FROM exercises
-		WHERE id = ? AND NOT EXISTS (SELECT 1 FROM entries WHERE exercise_id = ?)`,
-		exerciseID, exerciseID,
-	)
-	if err != nil {
-		return Record{}, fmt.Errorf("delete last entry: remove unused exercise: %w", err)
-	}
-
-	if err := tx.Commit(); err != nil {
-		return Record{}, fmt.Errorf("delete last entry: %w", err)
-	}
-	return r, nil
 }
 
 func entrySets(ctx context.Context, tx *sql.Tx, entryID int64) ([]workout.Set, error) {

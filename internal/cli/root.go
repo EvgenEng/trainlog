@@ -34,15 +34,19 @@ type session struct {
 
 // Run executes the command line described by args and returns the process
 // exit code. It never calls os.Exit, so it can be driven from tests.
-func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	return run(ctx, &app{now: time.Now, getenv: os.Getenv}, args, stdout, stderr)
+func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	return run(ctx, &app{now: time.Now, getenv: os.Getenv}, args, stdin, stdout, stderr)
 }
 
-func run(ctx context.Context, a *app, args []string, stdout, stderr io.Writer) int {
+func run(ctx context.Context, a *app, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	root := newRootCmd(&session{app: a})
 	root.SetArgs(args)
+	root.SetIn(stdin)
 	root.SetOut(stdout)
 	root.SetErr(stderr)
+	// The completion command captures the output writer when it is created,
+	// so it must be created after SetOut.
+	localize(root)
 
 	if err := root.ExecuteContext(ctx); err != nil {
 		fmt.Fprintf(stderr, "trainlog: %v\n", err)
@@ -55,19 +59,26 @@ func (s *session) today() workout.Date {
 	return workout.DateOf(s.now())
 }
 
-// openStore opens the database chosen by --db, then $TRAINLOG_DB, then the
+// dbFile returns the database chosen by --db, then $TRAINLOG_DB, then the
 // per-user config directory (%AppData%\trainlog on Windows).
-func (s *session) openStore(ctx context.Context) (*storage.Store, error) {
-	path := s.dbPath
-	if path == "" {
-		path = s.getenv(dbEnv)
+func (s *session) dbFile() (string, error) {
+	if s.dbPath != "" {
+		return s.dbPath, nil
 	}
-	if path == "" {
-		dir, err := os.UserConfigDir()
-		if err != nil {
-			return nil, fmt.Errorf("не удалось определить папку для данных, укажите --db: %w", err)
-		}
-		path = filepath.Join(dir, "trainlog", "trainlog.db")
+	if path := s.getenv(dbEnv); path != "" {
+		return path, nil
+	}
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return "", fmt.Errorf("не удалось определить папку для данных, укажите --db: %w", err)
+	}
+	return filepath.Join(dir, "trainlog", "trainlog.db"), nil
+}
+
+func (s *session) openStore(ctx context.Context) (*storage.Store, error) {
+	path, err := s.dbFile()
+	if err != nil {
+		return nil, err
 	}
 	return storage.Open(ctx, path)
 }
@@ -87,9 +98,8 @@ func newRootCmd(s *session) *cobra.Command {
 		Short:   "Дневник тренировок в терминале",
 		Version: buildinfo.Get().Version,
 
-		SilenceUsage:      true,
-		SilenceErrors:     true,
-		CompletionOptions: cobra.CompletionOptions{HiddenDefaultCmd: true},
+		SilenceUsage:  true,
+		SilenceErrors: true,
 	}
 	root.PersistentFlags().Var(namedString{&s.dbPath, "file"}, "db",
 		"файл базы данных (по умолчанию $"+dbEnv+" или папка настроек пользователя)")
@@ -104,17 +114,18 @@ func newRootCmd(s *session) *cobra.Command {
 		newExercisesCmd(s),
 		newRenameCmd(s),
 		newExportCmd(s),
+		newBackupCmd(s),
+		newEditCmd(s),
+		newDeleteCmd(s),
 		newUndoCmd(s),
 		newCheckCmd(),
 		newVersionCmd(),
 	)
-
-	localize(root)
 	return root
 }
 
 // localize replaces cobra's built-in English texts with Russian ones.
-// It must run after all subcommands are added.
+// It must run after all subcommands are added and the writers are set.
 func localize(root *cobra.Command) {
 	root.SetUsageTemplate(usageTemplate)
 	root.SetVersionTemplate("{{.Name}} {{.Version}}\n")
@@ -123,10 +134,14 @@ func localize(root *cobra.Command) {
 	root.Flags().BoolP("version", "v", false, "показать версию")
 
 	root.InitDefaultHelpCmd()
+	root.InitDefaultCompletionCmd()
 	for _, c := range root.Commands() {
-		if c.Name() == "help" {
+		switch c.Name() {
+		case "help":
 			c.Short = "Справка по любой команде"
 			c.Long = ""
+		case "completion":
+			localizeCompletion(c)
 		}
 	}
 

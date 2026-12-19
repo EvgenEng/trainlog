@@ -5,16 +5,41 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
+	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/EvgenEng/trainlog/internal/buildinfo"
+	"github.com/EvgenEng/trainlog/internal/storage"
+	"github.com/EvgenEng/trainlog/internal/workout"
 )
+
+const dbEnv = "TRAINLOG_DB"
+
+// app carries what commands need from the outside world, so tests can
+// substitute the clock and the environment.
+type app struct {
+	now    func() time.Time
+	getenv func(string) string
+}
+
+// session holds the state of one command-line invocation, such as global
+// flag values. It is created per run so that nothing leaks between runs.
+type session struct {
+	*app
+	dbPath string
+}
 
 // Run executes the command line described by args and returns the process
 // exit code. It never calls os.Exit, so it can be driven from tests.
 func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	root := newRootCmd()
+	return run(ctx, &app{now: time.Now, getenv: os.Getenv}, args, stdout, stderr)
+}
+
+func run(ctx context.Context, a *app, args []string, stdout, stderr io.Writer) int {
+	root := newRootCmd(&session{app: a})
 	root.SetArgs(args)
 	root.SetOut(stdout)
 	root.SetErr(stderr)
@@ -26,7 +51,28 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func newRootCmd() *cobra.Command {
+func (s *session) today() workout.Date {
+	return workout.DateOf(s.now())
+}
+
+// openStore opens the database chosen by --db, then $TRAINLOG_DB, then the
+// per-user config directory (%AppData%\trainlog on Windows).
+func (s *session) openStore(ctx context.Context) (*storage.Store, error) {
+	path := s.dbPath
+	if path == "" {
+		path = s.getenv(dbEnv)
+	}
+	if path == "" {
+		dir, err := os.UserConfigDir()
+		if err != nil {
+			return nil, fmt.Errorf("не удалось определить папку для данных, укажите --db: %w", err)
+		}
+		path = filepath.Join(dir, "trainlog", "trainlog.db")
+	}
+	return storage.Open(ctx, path)
+}
+
+func newRootCmd(s *session) *cobra.Command {
 	root := &cobra.Command{
 		Use:     "trainlog",
 		Short:   "Дневник тренировок в терминале",
@@ -36,8 +82,12 @@ func newRootCmd() *cobra.Command {
 		SilenceErrors:     true,
 		CompletionOptions: cobra.CompletionOptions{HiddenDefaultCmd: true},
 	}
+	root.PersistentFlags().Var(namedString{&s.dbPath, "file"}, "db",
+		"файл базы данных (по умолчанию $"+dbEnv+" или папка настроек пользователя)")
 
 	root.AddCommand(
+		newAddCmd(s),
+		newTodayCmd(s),
 		newCheckCmd(),
 		newVersionCmd(),
 	)

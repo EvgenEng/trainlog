@@ -3,145 +3,286 @@ package cli
 import (
 	"bytes"
 	"context"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/EvgenEng/trainlog/internal/buildinfo"
+	"github.com/EvgenEng/trainlog/internal/workout"
 )
 
-func run(t *testing.T, args ...string) (code int, stdout, stderr string) {
+// Saturday, 19 December 2026.
+var fixedNow = time.Date(2026, 12, 19, 18, 0, 0, 0, time.UTC)
+
+type cli struct {
+	t   *testing.T
+	app *app
+}
+
+// newCLI returns a harness with a fixed clock and a fresh database in a
+// temporary directory, configured the way a user would: via $TRAINLOG_DB.
+func newCLI(t *testing.T) *cli {
 	t.Helper()
+	db := filepath.Join(t.TempDir(), "trainlog.db")
+	env := map[string]string{dbEnv: db}
+	return &cli{t: t, app: &app{
+		now:    func() time.Time { return fixedNow },
+		getenv: func(k string) string { return env[k] },
+	}}
+}
+
+func (c *cli) run(args ...string) (code int, stdout, stderr string) {
+	c.t.Helper()
 	var out, errOut bytes.Buffer
-	code = Run(context.Background(), args, &out, &errOut)
+	code = run(context.Background(), c.app, args, &out, &errOut)
 	return code, out.String(), errOut.String()
 }
 
+// ok runs a command that must succeed and returns its output.
+func (c *cli) ok(args ...string) string {
+	c.t.Helper()
+	code, stdout, stderr := c.run(args...)
+	if code != 0 {
+		c.t.Fatalf("%v: exit code %d, stderr: %s", args, code, stderr)
+	}
+	return stdout
+}
+
+// fail runs a command that must fail and returns its error output.
+func (c *cli) fail(args ...string) string {
+	c.t.Helper()
+	code, stdout, stderr := c.run(args...)
+	if code != 1 || stdout != "" {
+		c.t.Fatalf("%v: exit code %d, stdout %q, want failure", args, code, stdout)
+	}
+	if !strings.HasPrefix(stderr, "trainlog: ") || strings.Count(stderr, "\n") != 1 {
+		c.t.Errorf("%v: stderr = %q, want a single trainlog-prefixed line", args, stderr)
+	}
+	return stderr
+}
+
+func TestRunUsesRealEnvironment(t *testing.T) {
+	var out bytes.Buffer
+	if code := Run(context.Background(), []string{"version", "--short"}, &out, &out); code != 0 {
+		t.Fatalf("exit code %d: %s", code, out.String())
+	}
+}
+
 func TestVersion(t *testing.T) {
+	c := newCLI(t)
 	want := buildinfo.Get()
 
 	tests := []struct {
-		name string
 		args []string
 		want string
 	}{
-		{name: "full", args: []string{"version"}, want: want.String() + "\n"},
-		{name: "short", args: []string{"version", "--short"}, want: want.Version + "\n"},
-		{name: "root flag", args: []string{"--version"}, want: "trainlog " + want.Version + "\n"},
-		{name: "root shorthand", args: []string{"-v"}, want: "trainlog " + want.Version + "\n"},
+		{[]string{"version"}, want.String() + "\n"},
+		{[]string{"version", "--short"}, want.Version + "\n"},
+		{[]string{"--version"}, "trainlog " + want.Version + "\n"},
+		{[]string{"-v"}, "trainlog " + want.Version + "\n"},
+	}
+	for _, tt := range tests {
+		if got := c.ok(tt.args...); got != tt.want {
+			t.Errorf("%v: %q, want %q", tt.args, got, tt.want)
+		}
+	}
+}
+
+func TestAddAndToday(t *testing.T) {
+	c := newCLI(t)
+
+	if got := c.ok("today"); got != "Сегодня записей нет.\nДобавить: trainlog add махи 16 5x20\n" {
+		t.Errorf("empty today: %q", got)
 	}
 
+	adds := []struct {
+		args []string
+		want string
+	}{
+		{[]string{"add", "махи", "16", "5x20"}, "Записано: махи, 16 кг, 5×20 — 100 повторов, объём 1600 кг\n"},
+		{[]string{"a", "Отжимания", "20+18+15"}, "Записано: Отжимания, 20+18+15 — 53 повтора\n"},
+		{[]string{"add", "отжимания", "21"}, "Записано: Отжимания, 21 — 21 повтор\n"},
+		{[]string{"add", "планка", "3x60s"}, "Записано: планка, 3×1 мин — 3 мин\n"},
+		{[]string{"add", "--date", "вчера", "гоблет", "присед", "16", "4x12"}, "Записано на 18 декабря: гоблет присед, 16 кг, 4×12 — 48 повторов, объём 768 кг\n"},
+	}
+	for _, tt := range adds {
+		if got := c.ok(tt.args...); got != tt.want {
+			t.Errorf("%v:\n got  %q\n want %q", tt.args, got, tt.want)
+		}
+	}
+
+	wantToday := "Сегодня, суббота, 19 декабря\n" +
+		"\n" +
+		"  махи        16 кг   5×20       100 повторов   объём 1600 кг\n" +
+		"  Отжимания           20+18+15   53 повтора\n" +
+		"  Отжимания           21         21 повтор\n" +
+		"  планка              3×1 мин    3 мин\n" +
+		"\n" +
+		"Итого: 3 упражнения, 174 повтора, объём 1600 кг, время 3 мин\n"
+	if got := c.ok("today"); got != wantToday {
+		t.Errorf("today:\n%s\nwant:\n%s", got, wantToday)
+	}
+
+	wantYesterday := "Вчера, пятница, 18 декабря\n" +
+		"\n" +
+		"  гоблет присед   16 кг   4×12   48 повторов   объём 768 кг\n" +
+		"\n" +
+		"Итого: 1 упражнение, 48 повторов, объём 768 кг\n"
+	if got := c.ok("t", "-d", "вчера"); got != wantYesterday {
+		t.Errorf("yesterday:\n%s\nwant:\n%s", got, wantYesterday)
+	}
+
+	if got := c.ok("today", "--date", "01.12"); got != "За 1 декабря записей нет.\nДобавить: trainlog add махи 16 5x20\n" {
+		t.Errorf("empty past day: %q", got)
+	}
+}
+
+func TestDBFlagOverridesEnvironment(t *testing.T) {
+	c := newCLI(t)
+	other := filepath.Join(t.TempDir(), "другая", "база.db")
+
+	c.ok("--db", other, "add", "махи", "16", "10")
+
+	if got := c.ok("today"); !strings.HasPrefix(got, "Сегодня записей нет.") {
+		t.Errorf("entry leaked into the $TRAINLOG_DB database:\n%s", got)
+	}
+	if got := c.ok("today", "--db", other); !strings.Contains(got, "махи") {
+		t.Errorf("entry missing from --db database:\n%s", got)
+	}
+}
+
+func TestAddErrors(t *testing.T) {
+	c := newCLI(t)
+
+	tests := []struct {
+		args []string
+		want string
+	}{
+		{[]string{"add"}, "нужны упражнение и подходы"},
+		{[]string{"add", "махи", "16", "5y20"}, "не понимаю подходы"},
+		{[]string{"add", "--date", "завтра", "махи", "10"}, "не понимаю дату"},
+		{[]string{"add", "--date", "2026-12-20", "махи", "10"}, "будущую дату"},
+		{[]string{"today", "--date", "32.12"}, "не понимаю дату"},
+		{[]string{"today", "extra"}, "unknown command"},
+	}
 	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			code, stdout, stderr := run(t, tt.args...)
-			if code != 0 {
-				t.Fatalf("exit code = %d, stderr: %s", code, stderr)
-			}
-			if stdout != tt.want {
-				t.Errorf("stdout = %q, want %q", stdout, tt.want)
-			}
-		})
+		if got := c.fail(tt.args...); !strings.Contains(got, tt.want) {
+			t.Errorf("%v: %q, want it to contain %q", tt.args, got, tt.want)
+		}
+	}
+
+	if got := c.ok("today"); !strings.HasPrefix(got, "Сегодня записей нет.") {
+		t.Errorf("failed adds left entries behind:\n%s", got)
 	}
 }
 
 func TestCheck(t *testing.T) {
+	c := newCLI(t)
+
 	tests := []struct {
-		name string
 		args []string
 		want string
 	}{
 		{
-			name: "weighted reps",
-			args: []string{"check", "махи", "16", "5x20"},
-			want: "Упражнение:  махи\n" +
-				"Вес:         16 кг\n" +
-				"Подходы:     5×20\n" +
-				"Повторы:     100\n" +
-				"Объём:       1600 кг\n",
+			[]string{"check", "махи", "16", "5x20"},
+			"Упражнение:  махи\nВес:         16 кг\nПодходы:     5×20\nПовторы:     100\nОбъём:       1600 кг\n",
 		},
 		{
-			name: "bodyweight uneven sets",
-			args: []string{"check", "отжимания", "20+18+15"},
-			want: "Упражнение:  отжимания\n" +
-				"Вес:         собственный\n" +
-				"Подходы:     20+18+15\n" +
-				"Повторы:     53\n",
+			[]string{"check", "отжимания", "20+18+15"},
+			"Упражнение:  отжимания\nВес:         собственный\nПодходы:     20+18+15\nПовторы:     53\n",
 		},
 		{
-			name: "timed",
-			args: []string{"check", "планка", "30s+45s"},
-			want: "Упражнение:  планка\n" +
-				"Вес:         собственный\n" +
-				"Подходы:     30 с + 45 с\n" +
-				"Время:       1 мин 15 с\n",
+			[]string{"check", "планка", "30s+45s"},
+			"Упражнение:  планка\nВес:         собственный\nПодходы:     30 с + 45 с\nВремя:       1 мин 15 с\n",
 		},
 	}
-
 	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			code, stdout, stderr := run(t, tt.args...)
-			if code != 0 {
-				t.Fatalf("exit code = %d, stderr: %s", code, stderr)
-			}
-			if stdout != tt.want {
-				t.Errorf("stdout:\n%s\nwant:\n%s", stdout, tt.want)
-			}
-		})
+		if got := c.ok(tt.args...); got != tt.want {
+			t.Errorf("%v:\n%s\nwant:\n%s", tt.args, got, tt.want)
+		}
 	}
-}
 
-func TestCheckRejectsBadInput(t *testing.T) {
-	for _, args := range [][]string{
-		{"check"},
-		{"check", "махи"},
-		{"check", "махи", "16", "5y20"},
-	} {
-		code, stdout, stderr := run(t, args...)
-		if code != 1 || stdout != "" {
-			t.Errorf("%v: exit code %d, stdout %q", args, code, stdout)
-		}
-		if !strings.HasPrefix(stderr, "trainlog: ") {
-			t.Errorf("%v: stderr = %q", args, stderr)
-		}
+	for _, args := range [][]string{{"check"}, {"check", "махи"}, {"check", "махи", "16", "5y20"}} {
+		c.fail(args...)
 	}
 }
 
 func TestHelpIsLocalized(t *testing.T) {
-	code, stdout, _ := run(t, "--help")
-	if code != 0 {
-		t.Fatalf("exit code = %d", code)
-	}
-	for _, s := range []string{"Использование:", "Команды:", "version", "показать справку"} {
-		if !strings.Contains(stdout, s) {
-			t.Errorf("help output lacks %q:\n%s", s, stdout)
+	out := newCLI(t).ok("--help")
+	for _, s := range []string{"Использование:", "Команды:", "add", "today", "check", "показать справку", "--db file"} {
+		if !strings.Contains(out, s) {
+			t.Errorf("help lacks %q:\n%s", s, out)
 		}
 	}
-	if strings.Contains(stdout, "completion") {
-		t.Errorf("completion command should be hidden:\n%s", stdout)
+	if strings.Contains(out, "completion") {
+		t.Errorf("completion command should be hidden:\n%s", out)
 	}
 }
 
 func TestErrors(t *testing.T) {
-	tests := []struct {
-		name string
-		args []string
-	}{
-		{name: "unknown command", args: []string{"nope"}},
-		{name: "unexpected argument", args: []string{"version", "extra"}},
-		{name: "unknown flag", args: []string{"version", "--nope"}},
+	c := newCLI(t)
+	for _, args := range [][]string{{"nope"}, {"version", "extra"}, {"version", "--nope"}} {
+		c.fail(args...)
+	}
+}
+
+func TestPlural(t *testing.T) {
+	tests := map[int]string{
+		0: "повторов", 1: "повтор", 2: "повтора", 4: "повтора", 5: "повторов",
+		11: "повторов", 12: "повторов", 14: "повторов", 21: "повтор", 22: "повтора",
+		101: "повтор", 111: "повторов", 1004: "повтора",
+	}
+	for n, want := range tests {
+		if got := plural(n, "повтор", "повтора", "повторов"); got != want {
+			t.Errorf("plural(%d) = %q, want %q", n, got, want)
+		}
+	}
+}
+
+func TestParseDay(t *testing.T) {
+	today := workout.Date{Year: 2026, Month: time.December, Day: 19}
+
+	tests := map[string]workout.Date{
+		"":           today,
+		"сегодня":    today,
+		"Вчера":      {Year: 2026, Month: time.December, Day: 18},
+		"yesterday":  {Year: 2026, Month: time.December, Day: 18},
+		"позавчера":  {Year: 2026, Month: time.December, Day: 17},
+		"2025-03-08": {Year: 2025, Month: time.March, Day: 8},
+		"08.03.2025": {Year: 2025, Month: time.March, Day: 8},
+		"8.3.2025":   {Year: 2025, Month: time.March, Day: 8},
+		"18.12":      {Year: 2026, Month: time.December, Day: 18},
+		"1.2":        {Year: 2026, Month: time.February, Day: 1},
+	}
+	for in, want := range tests {
+		got, err := parseDay(in, today)
+		if err != nil || got != want {
+			t.Errorf("parseDay(%q) = %v, %v; want %v", in, got, err, want)
+		}
 	}
 
+	for _, bad := range []string{"завтра", "29.02", "31.04", "2026/12/18", "18-12"} {
+		if _, err := parseDay(bad, today); err == nil {
+			t.Errorf("parseDay(%q) succeeded", bad)
+		}
+	}
+}
+
+func TestDayTitle(t *testing.T) {
+	today := workout.Date{Year: 2026, Month: time.December, Day: 19}
+	tests := []struct {
+		d    workout.Date
+		want string
+	}{
+		{today, "Сегодня, суббота, 19 декабря"},
+		{today.AddDays(-1), "Вчера, пятница, 18 декабря"},
+		{today.AddDays(-5), "Понедельник, 14 декабря"},
+		{workout.Date{Year: 2025, Month: time.May, Day: 1}, "Четверг, 1 мая 2025"},
+	}
 	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			code, stdout, stderr := run(t, tt.args...)
-			if code != 1 {
-				t.Errorf("exit code = %d, want 1", code)
-			}
-			if stdout != "" {
-				t.Errorf("stdout = %q, want empty", stdout)
-			}
-			if !strings.HasPrefix(stderr, "trainlog: ") || strings.Count(stderr, "\n") != 1 {
-				t.Errorf("stderr = %q, want a single trainlog-prefixed line", stderr)
-			}
-		})
+		if got := dayTitle(tt.d, today); got != tt.want {
+			t.Errorf("dayTitle(%v) = %q, want %q", tt.d, got, tt.want)
+		}
 	}
 }

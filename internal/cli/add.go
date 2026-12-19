@@ -1,0 +1,61 @@
+package cli
+
+import (
+	"errors"
+	"fmt"
+
+	"github.com/spf13/cobra"
+
+	"github.com/EvgenEng/trainlog/internal/workout"
+)
+
+func newAddCmd(s *session) *cobra.Command {
+	var day string
+
+	cmd := &cobra.Command{
+		Use:     "add <упражнение> [вес] <подходы>",
+		Aliases: []string{"a"},
+		Short:   "Записать упражнение",
+		Long: `Записывает упражнение в дневник. Формат тот же, что у check:
+подходы 5x20, 20+18+15 или 20; время 3x60s; вес перед подходами.`,
+		Example: `  trainlog add махи 16 5x20
+  trainlog add отжимания 20+18+15
+  trainlog add планка 3x60s --date вчера`,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			today := s.today()
+			date, err := parseDay(day, today)
+			if err != nil {
+				return err
+			}
+			if date.Compare(today) > 0 {
+				return errors.New("нельзя записать тренировку на будущую дату")
+			}
+
+			e, err := workout.Parse(args)
+			if err != nil {
+				return err
+			}
+
+			store, err := s.openStore(cmd.Context())
+			if err != nil {
+				return err
+			}
+			defer store.Close()
+
+			rec, err := store.Add(cmd.Context(), date, e)
+			if err != nil {
+				return err
+			}
+
+			prefix := "Записано"
+			if date != today {
+				prefix += " на " + dayMonth(date, today)
+			}
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s: %s\n", prefix, summary(rec.Entry))
+			return err
+		},
+	}
+	cmd.Flags().VarP(namedString{&day, "date"}, "date", "d", "день тренировки: вчера, 18.12, 2026-12-18 (по умолчанию сегодня)")
+
+	return cmd
+}

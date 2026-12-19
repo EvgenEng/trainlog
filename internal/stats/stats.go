@@ -9,12 +9,6 @@ import (
 	"github.com/EvgenEng/trainlog/internal/workout"
 )
 
-// Item is an entry together with the day it was done on.
-type Item struct {
-	Date  workout.Date
-	Entry workout.Entry
-}
-
 // Totals is the work done over some set of entries.
 type Totals struct {
 	Days     int // distinct days with at least one entry
@@ -36,7 +30,7 @@ type Summary struct {
 }
 
 // Summarize aggregates the items that fall within p and ignores the rest.
-func Summarize(items []Item, p Period) Summary {
+func Summarize(items []workout.Dated, p Period) Summary {
 	type acc struct {
 		ExerciseTotals
 		days map[workout.Date]struct{}

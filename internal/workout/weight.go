@@ -25,16 +25,18 @@ func (w Weight) Kilograms() float64 {
 
 // String formats the weight the Russian way: "16 кг", "16,5 кг".
 func (w Weight) String() string {
-	return formatKilograms(w) + " кг"
+	return w.Format(",") + " кг"
 }
 
-func formatKilograms(w Weight) string {
+// Format renders the number of kilograms without a unit, using sep as the
+// decimal separator and no trailing zeros: "16", "16,5", "16.25".
+func (w Weight) Format(sep string) string {
 	kg, g := int64(w/Kilogram), int64(w%Kilogram)
 	if g == 0 {
 		return strconv.FormatInt(kg, 10)
 	}
 	frac := strings.TrimRight(strconv.FormatInt(1000+g, 10)[1:], "0")
-	return strconv.FormatInt(kg, 10) + "," + frac
+	return strconv.FormatInt(kg, 10) + sep + frac
 }
 
 var weightSuffixes = []string{"kg", "кг"}

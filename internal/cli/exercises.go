@@ -78,11 +78,7 @@ func newRecordsCmd(s *session) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			items := make([]stats.Item, len(all))
-			for i, r := range all {
-				items[i] = stats.Item{Date: r.Date, Entry: r.Entry}
-			}
-			records := stats.PersonalRecords(items)
+			records := stats.PersonalRecords(dated(all))
 
 			if len(args) > 0 {
 				name := strings.Join(args, " ")

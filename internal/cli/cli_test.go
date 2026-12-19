@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -213,7 +214,7 @@ func TestCheck(t *testing.T) {
 
 func TestHelpIsLocalized(t *testing.T) {
 	out := newCLI(t).ok("--help")
-	for _, s := range []string{"Использование:", "Команды:", "add", "today", "log", "week", "month", "records", "exercises", "rename", "undo", "check", "показать справку", "--db file"} {
+	for _, s := range []string{"Использование:", "Команды:", "add", "today", "log", "week", "month", "records", "exercises", "rename", "export", "undo", "check", "показать справку", "--db file"} {
 		if !strings.Contains(out, s) {
 			t.Errorf("help lacks %q:\n%s", s, out)
 		}
@@ -354,7 +355,7 @@ func TestUndo(t *testing.T) {
 
 func TestGroupByDate(t *testing.T) {
 	d := func(day int) storage.Record {
-		return storage.Record{Date: workout.Date{Year: 2026, Month: time.December, Day: day}}
+		return storage.Record{Dated: workout.Dated{Date: workout.Date{Year: 2026, Month: time.December, Day: day}}}
 	}
 	tests := []struct {
 		in   []storage.Record
@@ -575,6 +576,66 @@ func TestRename(t *testing.T) {
 		{[]string{"rename", "a", "b", "c"}, "нужно два названия"},
 		{[]string{"rename", "мхаи", "свинг"}, "«мхаи» не найдено; может быть, «махи»?"},
 		{[]string{"rename", "махи", "16"}, "должны быть буквы"},
+	}
+	for _, tt := range tests {
+		if got := c.fail(tt.args...); !strings.Contains(got, tt.want) {
+			t.Errorf("%v: %q, want it to contain %q", tt.args, got, tt.want)
+		}
+	}
+}
+
+func TestExport(t *testing.T) {
+	c := newCLI(t)
+	dir := t.TempDir()
+	t.Chdir(dir)
+
+	c.ok("add", "-d", "10.12", "махи", "16,5", "2x20")
+	c.ok("add", "-d", "12.12", "планка", "30s+45s")
+	c.ok("add", "отжимания", "20")
+
+	if got := c.ok("export"); got != "Выгружено 3 строки в trainlog-2026-12-19.csv\n" {
+		t.Errorf("export: %q", got)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "trainlog-2026-12-19.csv"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "\uFEFFДата;Упражнение;Вес, кг;Подходы;Число подходов;Повторы;Время, с;Объём, кг\r\n" +
+		"2026-12-10;махи;16,5;2x20;2;40;;660\r\n" +
+		"2026-12-12;планка;;30s+45s;2;;75;\r\n" +
+		"2026-12-19;отжимания;;20;1;20;;\r\n"
+	if string(data) != want {
+		t.Errorf("file:\n%q\nwant:\n%q", data, want)
+	}
+
+	// Exporting again overwrites the file and leaves no temporary files behind.
+	c.ok("export", "--from", "11.12", "--to", "12.12", "-o", "trainlog-2026-12-19.csv")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 {
+		t.Errorf("directory has %d files, want 1", len(entries))
+	}
+	data, _ = os.ReadFile(filepath.Join(dir, "trainlog-2026-12-19.csv"))
+	if strings.Count(string(data), "\r\n") != 2 || !strings.Contains(string(data), "планка") {
+		t.Errorf("filtered export:\n%s", data)
+	}
+
+	wantStdout := "date,exercise,weight_kg,set,reps,duration_s\n" +
+		"2026-12-10,махи,16.5,1,20,\n" +
+		"2026-12-10,махи,16.5,2,20,\n"
+	if got := c.ok("export", "-o", "-", "--standard", "--per-set", "--to", "10.12"); got != wantStdout {
+		t.Errorf("stdout export:\n%s\nwant:\n%s", got, wantStdout)
+	}
+
+	tests := []struct {
+		args []string
+		want string
+	}{
+		{[]string{"export", "--from", "19.12", "--to", "10.12"}, "--from позже"},
+		{[]string{"export", "--from", "вчерашний"}, "не понимаю дату"},
+		{[]string{"export", "-o", filepath.Join(dir, "нет", "такой", "папки.csv")}, "не удалось создать файл"},
 	}
 	for _, tt := range tests {
 		if got := c.fail(tt.args...); !strings.Contains(got, tt.want) {

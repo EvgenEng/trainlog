@@ -71,10 +71,15 @@ func (e Entry) FormatSets() string {
 func (e Entry) Notation() string {
 	parts := []string{e.Exercise}
 	if e.Weight > 0 {
-		parts = append(parts, formatKilograms(e.Weight))
+		parts = append(parts, e.Weight.Format(","))
 	}
-	parts = append(parts, formatSets(e.Sets, "x", "+", formatAmountNotation))
+	parts = append(parts, e.SetsNotation())
 	return strings.Join(parts, " ")
+}
+
+// SetsNotation renders the sets in the input notation: "5x20", "30s+45s".
+func (e Entry) SetsNotation() string {
+	return formatSets(e.Sets, "x", "+", formatAmountNotation)
 }
 
 func formatSets(sets []Set, times, sep string, amount func(Set) string) string {

@@ -121,7 +121,7 @@ func TestAddAndList(t *testing.T) {
 		if got.ID == 0 || got.Date != day || !got.LoggedAt.Equal(fixedNow) {
 			t.Errorf("Add(%q) returned %+v", in, got)
 		}
-		want = append(want, Record{ID: got.ID, Date: day, LoggedAt: fixedNow, Entry: e})
+		want = append(want, Record{ID: got.ID, LoggedAt: fixedNow, Dated: workout.Dated{Date: day, Entry: e}})
 	}
 
 	got, err := s.Entries(ctx, day, day)

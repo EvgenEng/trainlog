@@ -100,10 +100,7 @@ func newPeriodCmd(s *session, kind periodKind) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			items := make([]stats.Item, len(records))
-			for i, r := range records {
-				items[i] = stats.Item{Date: r.Date, Entry: r.Entry}
-			}
+			items := dated(records)
 
 			return printPeriod(cmd.OutOrStdout(), kind.title(cur, today), formatRange(base, today),
 				stats.Summarize(items, cur), stats.Summarize(items, base))

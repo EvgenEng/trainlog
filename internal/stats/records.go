@@ -43,7 +43,7 @@ type Records struct {
 
 // PersonalRecords computes records per exercise, most practiced first.
 // items must be sorted by date: totals per day are accumulated as days go by.
-func PersonalRecords(items []Item) []Records {
+func PersonalRecords(items []workout.Dated) []Records {
 	type state struct {
 		Records
 		day      workout.Date

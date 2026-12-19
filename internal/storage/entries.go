@@ -13,9 +13,8 @@ import (
 // Record is a stored entry together with its bookkeeping data.
 type Record struct {
 	ID       int64
-	Date     workout.Date
 	LoggedAt time.Time
-	workout.Entry
+	workout.Dated
 }
 
 const timestampLayout = time.RFC3339
@@ -67,7 +66,7 @@ func (s *Store) Add(ctx context.Context, date workout.Date, e workout.Entry) (Re
 	}
 
 	e.Exercise = name
-	return Record{ID: id, Date: date, LoggedAt: now, Entry: e}, nil
+	return Record{ID: id, LoggedAt: now, Dated: workout.Dated{Date: date, Entry: e}}, nil
 }
 
 func insertSets(ctx context.Context, tx *sql.Tx, entryID int64, sets []workout.Set) error {

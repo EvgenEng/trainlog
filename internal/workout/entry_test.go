@@ -97,6 +97,24 @@ func TestWeightString(t *testing.T) {
 	}
 }
 
+func TestWeightFormat(t *testing.T) {
+	tests := []struct {
+		w         Weight
+		sep, want string
+	}{
+		{16 * Kilogram, ".", "16"},
+		{16500 * Gram, ".", "16.5"},
+		{16500 * Gram, ",", "16,5"},
+		{1250 * Gram, ".", "1.25"},
+		{0, ".", "0"},
+	}
+	for _, tt := range tests {
+		if got := tt.w.Format(tt.sep); got != tt.want {
+			t.Errorf("Weight(%d).Format(%q) = %q, want %q", tt.w, tt.sep, got, tt.want)
+		}
+	}
+}
+
 func TestFormatDuration(t *testing.T) {
 	tests := []struct {
 		d    time.Duration

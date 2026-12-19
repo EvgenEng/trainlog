@@ -64,18 +64,18 @@ func TestTruncate(t *testing.T) {
 	}
 }
 
-func item(t *testing.T, d workout.Date, line string) Item {
+func item(t *testing.T, d workout.Date, line string) workout.Dated {
 	t.Helper()
 	e, err := workout.ParseLine(line)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return Item{Date: d, Entry: e}
+	return workout.Dated{Date: d, Entry: e}
 }
 
 func TestSummarize(t *testing.T) {
 	week := Week(date(2026, 12, 19))
-	items := []Item{
+	items := []workout.Dated{
 		item(t, date(2026, 12, 13), "махи 16 5x20"), // previous week, ignored
 		item(t, date(2026, 12, 14), "планка 3x60s"),
 		item(t, date(2026, 12, 14), "отжимания 20+18"),
@@ -136,7 +136,7 @@ func TestChange(t *testing.T) {
 
 func TestPersonalRecords(t *testing.T) {
 	d := func(day int) workout.Date { return date(2026, 12, day) }
-	items := []Item{
+	items := []workout.Dated{
 		item(t, d(10), "махи 16 5x20"),
 		item(t, d(10), "планка 60s+45s"),
 		item(t, d(12), "махи 16 25+20"),

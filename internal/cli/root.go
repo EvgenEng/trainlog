@@ -72,6 +72,15 @@ func (s *session) openStore(ctx context.Context) (*storage.Store, error) {
 	return storage.Open(ctx, path)
 }
 
+// dated strips storage bookkeeping from records.
+func dated(records []storage.Record) []workout.Dated {
+	items := make([]workout.Dated, len(records))
+	for i, r := range records {
+		items[i] = r.Dated
+	}
+	return items
+}
+
 func newRootCmd(s *session) *cobra.Command {
 	root := &cobra.Command{
 		Use:     "trainlog",
@@ -94,6 +103,7 @@ func newRootCmd(s *session) *cobra.Command {
 		newRecordsCmd(s),
 		newExercisesCmd(s),
 		newRenameCmd(s),
+		newExportCmd(s),
 		newUndoCmd(s),
 		newCheckCmd(),
 		newVersionCmd(),

@@ -43,6 +43,68 @@ func TestVersion(t *testing.T) {
 	}
 }
 
+func TestCheck(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{
+			name: "weighted reps",
+			args: []string{"check", "махи", "16", "5x20"},
+			want: "Упражнение:  махи\n" +
+				"Вес:         16 кг\n" +
+				"Подходы:     5×20\n" +
+				"Повторы:     100\n" +
+				"Объём:       1600 кг\n",
+		},
+		{
+			name: "bodyweight uneven sets",
+			args: []string{"check", "отжимания", "20+18+15"},
+			want: "Упражнение:  отжимания\n" +
+				"Вес:         собственный\n" +
+				"Подходы:     20+18+15\n" +
+				"Повторы:     53\n",
+		},
+		{
+			name: "timed",
+			args: []string{"check", "планка", "30s+45s"},
+			want: "Упражнение:  планка\n" +
+				"Вес:         собственный\n" +
+				"Подходы:     30 с + 45 с\n" +
+				"Время:       1 мин 15 с\n",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			code, stdout, stderr := run(t, tt.args...)
+			if code != 0 {
+				t.Fatalf("exit code = %d, stderr: %s", code, stderr)
+			}
+			if stdout != tt.want {
+				t.Errorf("stdout:\n%s\nwant:\n%s", stdout, tt.want)
+			}
+		})
+	}
+}
+
+func TestCheckRejectsBadInput(t *testing.T) {
+	for _, args := range [][]string{
+		{"check"},
+		{"check", "махи"},
+		{"check", "махи", "16", "5y20"},
+	} {
+		code, stdout, stderr := run(t, args...)
+		if code != 1 || stdout != "" {
+			t.Errorf("%v: exit code %d, stdout %q", args, code, stdout)
+		}
+		if !strings.HasPrefix(stderr, "trainlog: ") {
+			t.Errorf("%v: stderr = %q", args, stderr)
+		}
+	}
+}
+
 func TestHelpIsLocalized(t *testing.T) {
 	code, stdout, _ := run(t, "--help")
 	if code != 0 {

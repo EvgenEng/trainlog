@@ -37,7 +37,10 @@ func newRootCmd() *cobra.Command {
 		CompletionOptions: cobra.CompletionOptions{HiddenDefaultCmd: true},
 	}
 
-	root.AddCommand(newVersionCmd())
+	root.AddCommand(
+		newCheckCmd(),
+		newVersionCmd(),
+	)
 
 	localize(root)
 	return root
@@ -71,7 +74,7 @@ func walk(c *cobra.Command, fn func(*cobra.Command)) {
 }
 
 const usageTemplate = `Использование:{{if .Runnable}}
-  {{.UseLine}}{{if .HasAvailableFlags}} [флаги]{{end}}{{end}}{{if .HasAvailableSubCommands}}
+  {{.UseLine}}{{if .HasAvailableLocalFlags}} [флаги]{{end}}{{end}}{{if .HasAvailableSubCommands}}
   {{.CommandPath}} <команда>{{end}}{{if gt (len .Aliases) 0}}
 
 Синонимы:

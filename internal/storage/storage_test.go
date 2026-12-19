@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"path/filepath"
@@ -205,5 +206,87 @@ func TestCanceledContext(t *testing.T) {
 	}
 	if _, err := s.Entries(ctx, date(2026, 12, 19), date(2026, 12, 19)); err == nil {
 		t.Error("Entries succeeded with a canceled context")
+	}
+}
+
+func TestDeleteLast(t *testing.T) {
+	ctx := context.Background()
+	s := openTest(t)
+	day := date(2026, 12, 19)
+
+	first, err := s.Add(ctx, day, mustParse(t, "махи 16 5x20"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := s.Add(ctx, day.AddDays(-1), mustParse(t, "планка 30s+45s"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The last added entry goes first, even though it belongs to an earlier day.
+	for _, want := range []Record{second, first} {
+		got, err := s.DeleteLast(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("DeleteLast:\n got  %+v\n want %+v", got, want)
+		}
+	}
+
+	if _, err := s.DeleteLast(ctx); !errors.Is(err, ErrNotFound) {
+		t.Errorf("DeleteLast on empty store: %v, want ErrNotFound", err)
+	}
+
+	var sets int
+	if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM sets").Scan(&sets); err != nil {
+		t.Fatal(err)
+	}
+	if sets != 0 {
+		t.Errorf("%d orphaned sets left", sets)
+	}
+}
+
+func TestDeleteLastRemovesUnusedExercise(t *testing.T) {
+	ctx := context.Background()
+	s := openTest(t)
+	day := date(2026, 12, 19)
+
+	for _, line := range []string{"махи 16 10", "махи 16 12", "мхаи 16 5x20"} {
+		if _, err := s.Add(ctx, day, mustParse(t, line)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	exercises := func() []string {
+		t.Helper()
+		rows, err := s.db.QueryContext(ctx, "SELECT name FROM exercises ORDER BY id")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		var names []string
+		for rows.Next() {
+			var n string
+			if err := rows.Scan(&n); err != nil {
+				t.Fatal(err)
+			}
+			names = append(names, n)
+		}
+		return names
+	}
+
+	if _, err := s.DeleteLast(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := exercises(); !reflect.DeepEqual(got, []string{"махи"}) {
+		t.Errorf("after undoing the typo: %v, want [махи]", got)
+	}
+
+	if _, err := s.DeleteLast(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := exercises(); !reflect.DeepEqual(got, []string{"махи"}) {
+		t.Errorf("exercise with remaining entries was removed: %v", got)
 	}
 }

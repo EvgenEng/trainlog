@@ -99,11 +99,33 @@ func (s *Store) Entries(ctx context.Context, from, to workout.Date) ([]Record, e
 	return records, nil
 }
 
+// selectRecord lists the columns that scanRecord expects, in order.
+const selectRecord = `
+	SELECT e.id, e.exercise_id, e.performed_on, e.logged_at, e.weight_g, x.name
+	FROM entries e
+	JOIN exercises x ON x.id = e.exercise_id`
+
+// scanRecord reads a row produced by selectRecord. Sets are loaded separately.
+func scanRecord(row interface{ Scan(...any) error }) (r Record, exerciseID int64, err error) {
+	var (
+		performedOn, ts string
+		weight          int64
+	)
+	if err := row.Scan(&r.ID, &exerciseID, &performedOn, &ts, &weight, &r.Exercise); err != nil {
+		return Record{}, 0, err
+	}
+	if r.Date, err = workout.ParseDate(performedOn); err != nil {
+		return Record{}, 0, err
+	}
+	if r.LoggedAt, err = time.Parse(timestampLayout, ts); err != nil {
+		return Record{}, 0, err
+	}
+	r.Weight = workout.Weight(weight)
+	return r, exerciseID, nil
+}
+
 func (s *Store) queryEntries(ctx context.Context, from, to workout.Date) ([]Record, error) {
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT e.id, e.performed_on, e.logged_at, e.weight_g, x.name
-		FROM entries e
-		JOIN exercises x ON x.id = e.exercise_id
+	rows, err := s.db.QueryContext(ctx, selectRecord+`
 		WHERE e.performed_on BETWEEN ? AND ?
 		ORDER BY e.performed_on, e.id`,
 		from.String(), to.String(),
@@ -115,21 +137,10 @@ func (s *Store) queryEntries(ctx context.Context, from, to workout.Date) ([]Reco
 
 	var records []Record
 	for rows.Next() {
-		var (
-			r               Record
-			performedOn, ts string
-			weight          int64
-		)
-		if err := rows.Scan(&r.ID, &performedOn, &ts, &weight, &r.Exercise); err != nil {
+		r, _, err := scanRecord(rows)
+		if err != nil {
 			return nil, err
 		}
-		if r.Date, err = workout.ParseDate(performedOn); err != nil {
-			return nil, err
-		}
-		if r.LoggedAt, err = time.Parse(timestampLayout, ts); err != nil {
-			return nil, err
-		}
-		r.Weight = workout.Weight(weight)
 		records = append(records, r)
 	}
 	return records, rows.Err()
@@ -162,17 +173,83 @@ func (s *Store) loadSets(ctx context.Context, records []Record, from, to workout
 	defer rows.Close()
 
 	for rows.Next() {
-		var (
-			id, seconds int64
-			set         workout.Set
-		)
-		if err := rows.Scan(&id, &set.Reps, &seconds); err != nil {
+		id, set, err := scanSet(rows)
+		if err != nil {
 			return err
 		}
-		set.Duration = time.Duration(seconds) * time.Second
 		if r, ok := index[id]; ok {
 			r.Sets = append(r.Sets, set)
 		}
 	}
 	return rows.Err()
+}
+
+// scanSet reads a row of (entry_id, reps, duration_s).
+func scanSet(rows *sql.Rows) (entryID int64, set workout.Set, err error) {
+	var seconds int64
+	if err := rows.Scan(&entryID, &set.Reps, &seconds); err != nil {
+		return 0, workout.Set{}, err
+	}
+	set.Duration = time.Duration(seconds) * time.Second
+	return entryID, set, nil
+}
+
+// DeleteLast removes the most recently added entry and returns it.
+// An exercise left without entries is removed too, so that a typo undone
+// right away does not linger in the list of exercises.
+// It returns ErrNotFound when there are no entries.
+func (s *Store) DeleteLast(ctx context.Context) (Record, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Record{}, fmt.Errorf("delete last entry: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	r, exerciseID, err := scanRecord(tx.QueryRowContext(ctx, selectRecord+` ORDER BY e.id DESC LIMIT 1`))
+	if errors.Is(err, sql.ErrNoRows) {
+		return Record{}, ErrNotFound
+	}
+	if err != nil {
+		return Record{}, fmt.Errorf("delete last entry: %w", err)
+	}
+
+	if r.Sets, err = entrySets(ctx, tx, r.ID); err != nil {
+		return Record{}, fmt.Errorf("delete last entry: %w", err)
+	}
+
+	if _, err := tx.ExecContext(ctx, `DELETE FROM entries WHERE id = ?`, r.ID); err != nil {
+		return Record{}, fmt.Errorf("delete last entry: %w", err)
+	}
+	_, err = tx.ExecContext(ctx, `
+		DELETE FROM exercises
+		WHERE id = ? AND NOT EXISTS (SELECT 1 FROM entries WHERE exercise_id = ?)`,
+		exerciseID, exerciseID,
+	)
+	if err != nil {
+		return Record{}, fmt.Errorf("delete last entry: remove unused exercise: %w", err)
+	}
+
+	if err := tx.Commit(); err != nil {
+		return Record{}, fmt.Errorf("delete last entry: %w", err)
+	}
+	return r, nil
+}
+
+func entrySets(ctx context.Context, tx *sql.Tx, entryID int64) ([]workout.Set, error) {
+	rows, err := tx.QueryContext(ctx, `
+		SELECT entry_id, reps, duration_s FROM sets WHERE entry_id = ? ORDER BY position`, entryID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var sets []workout.Set
+	for rows.Next() {
+		_, set, err := scanSet(rows)
+		if err != nil {
+			return nil, err
+		}
+		sets = append(sets, set)
+	}
+	return sets, rows.Err()
 }

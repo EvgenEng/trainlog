@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/EvgenEng/trainlog/internal/buildinfo"
+	"github.com/EvgenEng/trainlog/internal/storage"
 	"github.com/EvgenEng/trainlog/internal/workout"
 )
 
@@ -210,7 +212,7 @@ func TestCheck(t *testing.T) {
 
 func TestHelpIsLocalized(t *testing.T) {
 	out := newCLI(t).ok("--help")
-	for _, s := range []string{"Использование:", "Команды:", "add", "today", "check", "показать справку", "--db file"} {
+	for _, s := range []string{"Использование:", "Команды:", "add", "today", "log", "undo", "check", "показать справку", "--db file"} {
 		if !strings.Contains(out, s) {
 			t.Errorf("help lacks %q:\n%s", s, out)
 		}
@@ -283,6 +285,91 @@ func TestDayTitle(t *testing.T) {
 	for _, tt := range tests {
 		if got := dayTitle(tt.d, today); got != tt.want {
 			t.Errorf("dayTitle(%v) = %q, want %q", tt.d, got, tt.want)
+		}
+	}
+}
+
+func TestLog(t *testing.T) {
+	c := newCLI(t)
+
+	if got := c.ok("log"); got != "За 7 дней записей нет.\n" {
+		t.Errorf("empty log: %q", got)
+	}
+
+	c.ok("add", "-d", "10.12", "отжимания", "30")
+	c.ok("add", "-d", "позавчера", "махи", "16", "3x15")
+	c.ok("add", "-d", "позавчера", "планка", "2x45s")
+	c.ok("add", "махи", "16", "5x20")
+
+	want := "Четверг, 17 декабря\n" +
+		"  махи     16 кг   3×15     45 повторов   объём 720 кг\n" +
+		"  планка           2×45 с   1 мин 30 с\n" +
+		"  Итого: 2 упражнения, 45 повторов, объём 720 кг, время 1 мин 30 с\n" +
+		"\n" +
+		"Сегодня, суббота, 19 декабря\n" +
+		"  махи   16 кг   5×20   100 повторов   объём 1600 кг\n" +
+		"  Итого: 1 упражнение, 100 повторов, объём 1600 кг\n" +
+		"\n" +
+		"За 7 дней: 2 тренировки, 2 упражнения, 145 повторов, объём 2320 кг, время 1 мин 30 с\n"
+	if got := c.ok("log"); got != want {
+		t.Errorf("log:\n%s\nwant:\n%s", got, want)
+	}
+
+	if got := c.ok("l", "-n", "10"); !strings.Contains(got, "10 декабря") || !strings.HasSuffix(got, "За 10 дней: 3 тренировки, 3 упражнения, 175 повторов, объём 2320 кг, время 1 мин 30 с\n") {
+		t.Errorf("log -n 10:\n%s", got)
+	}
+	if got := c.ok("log", "--days", "1"); !strings.HasPrefix(got, "Сегодня, суббота, 19 декабря\n") || !strings.HasSuffix(got, "За 1 день: 1 тренировка, 1 упражнение, 100 повторов, объём 1600 кг\n") {
+		t.Errorf("log --days 1:\n%s", got)
+	}
+
+	for _, n := range []string{"0", "-1", "100000"} {
+		if got := c.fail("log", "-n", n); !strings.Contains(got, "--days") {
+			t.Errorf("log -n %s: %q", n, got)
+		}
+	}
+}
+
+func TestUndo(t *testing.T) {
+	c := newCLI(t)
+
+	if got := c.fail("undo"); !strings.Contains(got, "отменять нечего") {
+		t.Errorf("undo on empty diary: %q", got)
+	}
+
+	c.ok("add", "махи", "16", "5x20")
+	c.ok("add", "-d", "вчера", "планка", "3x60s")
+
+	if got := c.ok("undo"); got != "Удалено (18 декабря): планка, 3×1 мин — 3 мин\n" {
+		t.Errorf("first undo: %q", got)
+	}
+	if got := c.ok("undo"); got != "Удалено: махи, 16 кг, 5×20 — 100 повторов, объём 1600 кг\n" {
+		t.Errorf("second undo: %q", got)
+	}
+	if got := c.ok("log"); got != "За 7 дней записей нет.\n" {
+		t.Errorf("log after undo: %q", got)
+	}
+	c.fail("undo")
+}
+
+func TestGroupByDate(t *testing.T) {
+	d := func(day int) storage.Record {
+		return storage.Record{Date: workout.Date{Year: 2026, Month: time.December, Day: day}}
+	}
+	tests := []struct {
+		in   []storage.Record
+		want []int
+	}{
+		{nil, nil},
+		{[]storage.Record{d(1)}, []int{1}},
+		{[]storage.Record{d(1), d(1), d(2), d(5), d(5), d(5)}, []int{2, 1, 3}},
+	}
+	for _, tt := range tests {
+		var sizes []int
+		for _, g := range groupByDate(tt.in) {
+			sizes = append(sizes, len(g))
+		}
+		if !reflect.DeepEqual(sizes, tt.want) {
+			t.Errorf("groupByDate sizes = %v, want %v", sizes, tt.want)
 		}
 	}
 }

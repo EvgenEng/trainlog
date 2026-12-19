@@ -64,8 +64,28 @@ func printDay(w io.Writer, date, today workout.Date, records []storage.Record) e
 	}
 
 	fmt.Fprintf(w, "%s\n\n", dayTitle(date, today))
+	if err := writeEntries(w, records); err != nil {
+		return err
+	}
+	_, err := fmt.Fprintf(w, "\nИтого: %s\n", summarize(records))
+	return err
+}
 
+// writeEntries prints records as an aligned table, one entry per line.
+func writeEntries(w io.Writer, records []storage.Record) error {
 	tw := tabwriter.NewWriter(w, 0, 0, 3, ' ', 0)
+	for _, r := range records {
+		weight := ""
+		if r.Weight > 0 {
+			weight = r.Weight.String()
+		}
+		fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\n", r.Exercise, weight, r.FormatSets(), strings.Join(totals(r.Entry), "\t"))
+	}
+	return tw.Flush()
+}
+
+// summarize totals records: "3 упражнения, 148 повторов, объём 2368 кг".
+func summarize(records []storage.Record) string {
 	var (
 		reps      int
 		volume    workout.Weight
@@ -73,31 +93,21 @@ func printDay(w io.Writer, date, today workout.Date, records []storage.Record) e
 		exercises = make(map[string]struct{})
 	)
 	for _, r := range records {
-		weight := ""
-		if r.Weight > 0 {
-			weight = r.Weight.String()
-		}
-		fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\n", r.Exercise, weight, r.FormatSets(), strings.Join(totals(r.Entry), "\t"))
-
 		reps += r.TotalReps()
 		volume += r.Volume()
 		duration += r.TotalDuration()
 		exercises[workout.ExerciseKey(r.Exercise)] = struct{}{}
 	}
-	if err := tw.Flush(); err != nil {
-		return err
-	}
 
-	total := []string{countOf(len(exercises), "упражнение", "упражнения", "упражнений")}
+	parts := []string{countOf(len(exercises), "упражнение", "упражнения", "упражнений")}
 	if reps > 0 {
-		total = append(total, formatReps(reps))
+		parts = append(parts, formatReps(reps))
 	}
 	if volume > 0 {
-		total = append(total, "объём "+volume.String())
+		parts = append(parts, "объём "+volume.String())
 	}
 	if duration > 0 {
-		total = append(total, "время "+workout.FormatDuration(duration))
+		parts = append(parts, "время "+workout.FormatDuration(duration))
 	}
-	_, err := fmt.Fprintf(w, "\nИтого: %s\n", strings.Join(total, ", "))
-	return err
+	return strings.Join(parts, ", ")
 }

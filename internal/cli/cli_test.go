@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/EvgenEng/trainlog/internal/buildinfo"
+	"github.com/EvgenEng/trainlog/internal/stats"
 	"github.com/EvgenEng/trainlog/internal/storage"
 	"github.com/EvgenEng/trainlog/internal/workout"
 )
@@ -212,7 +213,7 @@ func TestCheck(t *testing.T) {
 
 func TestHelpIsLocalized(t *testing.T) {
 	out := newCLI(t).ok("--help")
-	for _, s := range []string{"Использование:", "Команды:", "add", "today", "log", "undo", "check", "показать справку", "--db file"} {
+	for _, s := range []string{"Использование:", "Команды:", "add", "today", "log", "week", "month", "undo", "check", "показать справку", "--db file"} {
 		if !strings.Contains(out, s) {
 			t.Errorf("help lacks %q:\n%s", s, out)
 		}
@@ -371,5 +372,104 @@ func TestGroupByDate(t *testing.T) {
 		if !reflect.DeepEqual(sizes, tt.want) {
 			t.Errorf("groupByDate sizes = %v, want %v", sizes, tt.want)
 		}
+	}
+}
+
+func TestWeekAndMonth(t *testing.T) {
+	c := newCLI(t)
+
+	if got := c.ok("week"); got != "Неделя 51: 14–20 декабря (идёт 6-й день)\n\nЗаписей нет.\n" {
+		t.Errorf("empty week: %q", got)
+	}
+
+	// Previous week: 7–13 December. Its last day (13th) must not count when
+	// comparing with the first six days of the current week.
+	for _, args := range [][]string{
+		{"-d", "07.12", "махи", "16", "5x20"},
+		{"-d", "09.12", "планка", "2x60s"},
+		{"-d", "13.12", "махи", "16", "10x20"},
+		{"-d", "14.12", "махи", "16", "5x20"},
+		{"-d", "14.12", "планка", "3x60s"},
+		{"-d", "16.12", "отжимания", "25+20"},
+		{"-d", "19.12", "Махи", "16", "3x20"},
+	} {
+		c.ok(append([]string{"add"}, args...)...)
+	}
+
+	wantWeek := "Неделя 51: 14–20 декабря (идёт 6-й день)\n" +
+		"Для сравнения: 7–12 декабря\n" +
+		"\n" +
+		"  Тренировки   3         +1\n" +
+		"  Повторы      205       +105%\n" +
+		"  Объём        2560 кг   +60%\n" +
+		"  Время        3 мин     +50%\n" +
+		"\n" +
+		"По упражнениям\n" +
+		"  махи        2 тренировки   160 повторов   объём 2560 кг\n" +
+		"  отжимания   1 тренировка   45 повторов\n" +
+		"  планка      1 тренировка   3 мин\n"
+	if got := c.ok("week"); got != wantWeek {
+		t.Errorf("week:\n%s\nwant:\n%s", got, wantWeek)
+	}
+
+	// A finished week with nothing before it: no comparison column at all.
+	wantPrev := "Неделя 50: 7–13 декабря\n" +
+		"\n" +
+		"  Тренировки   3\n" +
+		"  Повторы      300\n" +
+		"  Объём        4800 кг\n" +
+		"  Время        2 мин\n" +
+		"\n" +
+		"По упражнениям\n" +
+		"  махи     2 тренировки   300 повторов   объём 4800 кг\n" +
+		"  планка   1 тренировка   2 мин\n"
+	if got := c.ok("w", "-d", "10.12"); got != wantPrev {
+		t.Errorf("previous week:\n%s\nwant:\n%s", got, wantPrev)
+	}
+
+	if got := c.ok("month"); !strings.HasPrefix(got, "Декабрь 2026 (идёт 19-й день из 31)\n\n  Тренировки   6\n") {
+		t.Errorf("month:\n%s", got)
+	}
+	if got := c.ok("m", "-d", "01.11"); got != "Ноябрь 2026\n\nЗаписей нет.\n" {
+		t.Errorf("empty month: %q", got)
+	}
+
+	if got := c.fail("week", "-d", "2026-12-21"); !strings.Contains(got, "ещё не начался") {
+		t.Errorf("future week: %q", got)
+	}
+	if got := c.fail("month", "--date", "01.13"); !strings.Contains(got, "не понимаю дату") {
+		t.Errorf("bad date: %q", got)
+	}
+}
+
+func TestFormatRange(t *testing.T) {
+	today := workout.Date{Year: 2026, Month: time.December, Day: 19}
+	d := func(y int, m time.Month, day int) workout.Date { return workout.Date{Year: y, Month: m, Day: day} }
+
+	tests := []struct {
+		from, to workout.Date
+		want     string
+	}{
+		{d(2026, 12, 14), d(2026, 12, 14), "14 декабря"},
+		{d(2026, 12, 14), d(2026, 12, 20), "14–20 декабря"},
+		{d(2026, 11, 30), d(2026, 12, 6), "30 ноября – 6 декабря"},
+		{d(2025, 11, 24), d(2025, 11, 30), "24–30 ноября 2025"},
+		{d(2025, 12, 29), d(2026, 1, 4), "29 декабря 2025 – 4 января 2026"},
+	}
+	for _, tt := range tests {
+		if got := formatRange(stats.Period{From: tt.from, To: tt.to}, today); got != tt.want {
+			t.Errorf("formatRange(%v–%v) = %q, want %q", tt.from, tt.to, got, tt.want)
+		}
+	}
+}
+
+func TestSigned(t *testing.T) {
+	for n, want := range map[int]string{5: "+5", -3: "−3", 0: "0"} {
+		if got := signed(n); got != want {
+			t.Errorf("signed(%d) = %q, want %q", n, got, want)
+		}
+	}
+	if got := percent(0, 0); got != "" {
+		t.Errorf("percent(0, 0) = %q, want empty", got)
 	}
 }

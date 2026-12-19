@@ -89,6 +89,8 @@ func newRootCmd(s *session) *cobra.Command {
 		newAddCmd(s),
 		newTodayCmd(s),
 		newLogCmd(s),
+		newPeriodCmd(s, weekKind),
+		newPeriodCmd(s, monthKind),
 		newUndoCmd(s),
 		newCheckCmd(),
 		newVersionCmd(),

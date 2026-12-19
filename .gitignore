@@ -1,0 +1,19 @@
+# Binaries
+/trainlog
+*.exe
+/dist/
+
+# Test artifacts
+*.test
+*.out
+coverage.*
+
+# Local data
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# Editors
+.idea/
+.vscode/

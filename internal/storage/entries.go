@@ -253,3 +253,8 @@ func entrySets(ctx context.Context, tx *sql.Tx, entryID int64) ([]workout.Set, e
 	}
 	return sets, rows.Err()
 }
+
+// AllEntries returns every entry in the diary, oldest first.
+func (s *Store) AllEntries(ctx context.Context) ([]Record, error) {
+	return s.Entries(ctx, workout.Date{Year: 1, Month: 1, Day: 1}, workout.Date{Year: 9999, Month: 12, Day: 31})
+}

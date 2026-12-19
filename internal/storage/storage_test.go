@@ -290,3 +290,12 @@ func TestDeleteLastRemovesUnusedExercise(t *testing.T) {
 		t.Errorf("exercise with remaining entries was removed: %v", got)
 	}
 }
+
+func mustParseDate(t *testing.T, s string) workout.Date {
+	t.Helper()
+	d, err := workout.ParseDate(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
+}

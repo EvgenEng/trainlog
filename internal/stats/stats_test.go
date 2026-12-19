@@ -133,3 +133,48 @@ func TestChange(t *testing.T) {
 		t.Errorf("Change on Duration = %d, want 50", got)
 	}
 }
+
+func TestPersonalRecords(t *testing.T) {
+	d := func(day int) workout.Date { return date(2026, 12, day) }
+	items := []Item{
+		item(t, d(10), "махи 16 5x20"),
+		item(t, d(10), "планка 60s+45s"),
+		item(t, d(12), "махи 16 25+20"),
+		item(t, d(12), "Махи 24 3x10"), // heavier, fewer reps
+		item(t, d(14), "махи 16 25"),   // ties the set record: the 12th keeps it
+		item(t, d(14), "планка 90s"),
+		item(t, d(15), "отжимания 20+18"),
+	}
+
+	got := PersonalRecords(items)
+	want := []Records{
+		{
+			Name: "махи", Days: 3,
+			Weight:  Best[workout.Weight]{24 * workout.Kilogram, d(12)},
+			SetReps: Best[int]{25, d(12)},
+			DayReps: Best[int]{100, d(10)}, // 100 on the 10th beats 75 on the 12th
+			// 12th: 45×16 + 30×24 = 1440 kg, less than 100×16 on the 10th.
+			DayVolume: Best[workout.Weight]{1600 * workout.Kilogram, d(10)},
+		},
+		{
+			Name: "планка", Days: 2,
+			SetDuration: Best[time.Duration]{90 * time.Second, d(14)},
+			DayDuration: Best[time.Duration]{105 * time.Second, d(10)},
+		},
+		{
+			Name: "отжимания", Days: 1,
+			SetReps: Best[int]{20, d(15)},
+			DayReps: Best[int]{38, d(15)},
+		},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("PersonalRecords:\n got  %+v\n want %+v", got, want)
+	}
+
+	if !got[0].Weight.Set() || got[2].Weight.Set() {
+		t.Error("Best.Set is wrong")
+	}
+	if len(PersonalRecords(nil)) != 0 {
+		t.Error("records from no items")
+	}
+}

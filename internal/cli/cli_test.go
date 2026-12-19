@@ -213,7 +213,7 @@ func TestCheck(t *testing.T) {
 
 func TestHelpIsLocalized(t *testing.T) {
 	out := newCLI(t).ok("--help")
-	for _, s := range []string{"Использование:", "Команды:", "add", "today", "log", "week", "month", "undo", "check", "показать справку", "--db file"} {
+	for _, s := range []string{"Использование:", "Команды:", "add", "today", "log", "week", "month", "records", "exercises", "rename", "undo", "check", "показать справку", "--db file"} {
 		if !strings.Contains(out, s) {
 			t.Errorf("help lacks %q:\n%s", s, out)
 		}
@@ -471,5 +471,114 @@ func TestSigned(t *testing.T) {
 	}
 	if got := percent(0, 0); got != "" {
 		t.Errorf("percent(0, 0) = %q, want empty", got)
+	}
+}
+
+func TestTypoHint(t *testing.T) {
+	c := newCLI(t)
+	c.ok("add", "-d", "вчера", "махи", "16", "5x20")
+
+	want := "Записано: мхаи, 16 кг, 10 — 10 повторов, объём 160 кг\n" +
+		"Новое упражнение «мхаи» похоже на «махи». Если это опечатка: trainlog rename \"мхаи\" \"махи\"\n"
+	if got := c.ok("add", "мхаи", "16", "10"); got != want {
+		t.Errorf("typo:\n got  %q\n want %q", got, want)
+	}
+
+	// Known exercises and unrelated new ones get no hint.
+	for _, args := range [][]string{
+		{"add", "Махи", "16", "10"},
+		{"add", "мхаи", "16", "10"},
+		{"add", "планка", "60s"},
+	} {
+		if got := c.ok(args...); strings.Count(got, "\n") != 1 {
+			t.Errorf("%v printed a hint:\n%s", args, got)
+		}
+	}
+}
+
+func TestExercisesAndRecords(t *testing.T) {
+	c := newCLI(t)
+
+	if got := c.ok("exercises"); got != "Упражнений пока нет. Добавить: trainlog add махи 16 5x20\n" {
+		t.Errorf("empty exercises: %q", got)
+	}
+	if got := c.ok("records"); got != "Записей пока нет. Добавить: trainlog add махи 16 5x20\n" {
+		t.Errorf("empty records: %q", got)
+	}
+
+	for _, args := range [][]string{
+		{"-d", "10.12", "махи", "16", "5x20"},
+		{"-d", "12.12", "махи", "24", "25+20"},
+		{"-d", "14.12", "планка", "60s+90s"},
+		{"-d", "вчера", "отжимания", "20"},
+	} {
+		c.ok(append([]string{"add"}, args...)...)
+	}
+
+	wantExercises := "  отжимания   1 тренировка   последняя: вчера\n" +
+		"  планка      1 тренировка   последняя: 14 декабря\n" +
+		"  махи        2 тренировки   последняя: 12 декабря\n"
+	if got := c.ok("ex"); got != wantExercises {
+		t.Errorf("exercises:\n%s\nwant:\n%s", got, wantExercises)
+	}
+
+	wantMahi := "махи · 2 тренировки\n" +
+		"  Подход                25 повторов    12 декабря\n" +
+		"  Тренировка            100 повторов   10 декабря\n" +
+		"  Вес                   24 кг          12 декабря\n" +
+		"  Объём за тренировку   1600 кг        10 декабря\n"
+	if got := c.ok("records", "Махи"); got != wantMahi {
+		t.Errorf("records махи:\n%s\nwant:\n%s", got, wantMahi)
+	}
+
+	wantPlank := "планка · 1 тренировка\n" +
+		"  Подход       1 мин 30 с   14 декабря\n" +
+		"  Тренировка   2 мин 30 с   14 декабря\n"
+	if got := c.ok("r", "планка"); got != wantPlank {
+		t.Errorf("records планка:\n%s\nwant:\n%s", got, wantPlank)
+	}
+
+	if got := c.ok("records"); !strings.HasPrefix(got, "махи · 2 тренировки\n") || strings.Count(got, " · ") != 3 {
+		t.Errorf("all records:\n%s", got)
+	}
+
+	if got := c.fail("records", "мхаи"); !strings.Contains(got, "«мхаи» не найдено; может быть, «махи»?") {
+		t.Errorf("unknown exercise: %q", got)
+	}
+	if got := c.fail("records", "жим"); strings.Contains(got, "может быть") {
+		t.Errorf("suggested something for an unrelated name: %q", got)
+	}
+}
+
+func TestRename(t *testing.T) {
+	c := newCLI(t)
+	c.ok("add", "махи", "16", "5x20")
+	c.ok("add", "свинг", "16", "10")
+	c.ok("add", "свинг", "16", "15")
+	c.ok("add", "гоблет", "присед", "16", "4x12")
+
+	if got := c.ok("rename", "свинг", "махи"); got != "Объединено: свинг → махи, перенесено 2 записи\n" {
+		t.Errorf("merge: %q", got)
+	}
+	if got := c.ok("rename", "гоблет присед", "присед с гирей"); got != "Переименовано: гоблет присед → присед с гирей\n" {
+		t.Errorf("rename: %q", got)
+	}
+	if got := c.ok("exercises"); !strings.Contains(got, "присед с гирей") || strings.Contains(got, "свинг") {
+		t.Errorf("exercises after rename:\n%s", got)
+	}
+
+	tests := []struct {
+		args []string
+		want string
+	}{
+		{[]string{"rename", "махи"}, "нужно два названия"},
+		{[]string{"rename", "a", "b", "c"}, "нужно два названия"},
+		{[]string{"rename", "мхаи", "свинг"}, "«мхаи» не найдено; может быть, «махи»?"},
+		{[]string{"rename", "махи", "16"}, "должны быть буквы"},
+	}
+	for _, tt := range tests {
+		if got := c.fail(tt.args...); !strings.Contains(got, tt.want) {
+			t.Errorf("%v: %q, want it to contain %q", tt.args, got, tt.want)
+		}
 	}
 }

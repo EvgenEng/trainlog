@@ -42,16 +42,26 @@ func newAddCmd(s *session) *cobra.Command {
 			}
 			defer store.Close()
 
+			known, err := store.ExerciseNames(cmd.Context())
+			if err != nil {
+				return err
+			}
 			rec, err := store.Add(cmd.Context(), date, e)
 			if err != nil {
 				return err
 			}
 
+			out := cmd.OutOrStdout()
 			prefix := "Записано"
 			if date != today {
 				prefix += " на " + dayMonth(date, today)
 			}
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s: %s\n", prefix, summary(rec.Entry))
+			if _, err := fmt.Fprintf(out, "%s: %s\n", prefix, summary(rec.Entry)); err != nil {
+				return err
+			}
+			if hint := typoHint(rec.Exercise, known); hint != "" {
+				_, err = fmt.Fprintln(out, hint)
+			}
 			return err
 		},
 	}

@@ -128,6 +128,9 @@ func newPeriodCmd(s *session, kind periodKind) *cobra.Command {
 					return err
 				}
 				if streak != "" {
+					if len(extra) > 0 {
+						extra = append(extra, "")
+					}
 					extra = append(extra, streak)
 				}
 			}

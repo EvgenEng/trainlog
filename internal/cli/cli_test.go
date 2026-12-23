@@ -984,3 +984,21 @@ func TestTrends(t *testing.T) {
 		}
 	}
 }
+
+func TestStreakAfterTrend(t *testing.T) {
+	c := newCLI(t)
+	// Two weeks with training and a run of two days ending today.
+	c.ok("add", "-d", "10.12", "махи", "16", "5x20")
+	c.ok("add", "-d", "18.12", "махи", "16", "5x20")
+	c.ok("add", "махи", "16", "5x20")
+
+	want := "\nДинамика за 8 недель (новее справа)\n" +
+		"  Тренировки   ▁▁▁▁▁▁▅█\n" +
+		"  Повторы      ▁▁▁▁▁▁▅█\n" +
+		"  Объём        ▁▁▁▁▁▁▅█\n" +
+		"\n" +
+		"Серия: 2 дня подряд (рекорд)\n"
+	if got := c.ok("week"); !strings.HasSuffix(got, want) {
+		t.Errorf("week:\n%s\nwant the end:%s", got, want)
+	}
+}

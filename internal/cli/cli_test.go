@@ -129,7 +129,8 @@ func TestAddAndToday(t *testing.T) {
 		"  Отжимания           21         21 повтор\n" +
 		"  планка              3×1 мин    3 мин\n" +
 		"\n" +
-		"Итого: 3 упражнения, 174 повтора, объём 1600 кг, время 3 мин\n"
+		"Итого: 3 упражнения, 174 повтора, объём 1600 кг, время 3 мин\n" +
+		"Серия: 2 дня подряд (рекорд)\n"
 	if got := c.ok("today"); got != wantToday {
 		t.Errorf("today:\n%s\nwant:\n%s", got, wantToday)
 	}
@@ -414,7 +415,13 @@ func TestWeekAndMonth(t *testing.T) {
 		"По упражнениям\n" +
 		"  махи        2 тренировки   160 повторов   объём 2560 кг\n" +
 		"  отжимания   1 тренировка   45 повторов\n" +
-		"  планка      1 тренировка   3 мин\n"
+		"  планка      1 тренировка   3 мин\n" +
+		"\n" +
+		"Динамика за 8 недель (новее справа)\n" +
+		"  Тренировки   ▁▁▁▁▁▁██\n" +
+		"  Повторы      ▁▁▁▁▁▁█▆\n" +
+		"  Объём        ▁▁▁▁▁▁█▅\n" +
+		"  Время        ▁▁▁▁▁▁▆█\n"
 	if got := c.ok("week"); got != wantWeek {
 		t.Errorf("week:\n%s\nwant:\n%s", got, wantWeek)
 	}
@@ -606,10 +613,10 @@ func TestExport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "\uFEFFДата;Упражнение;Вес, кг;Подходы;Число подходов;Повторы;Время, с;Объём, кг\r\n" +
-		"2026-12-10;махи;16,5;2x20;2;40;;660\r\n" +
-		"2026-12-12;планка;;30s+45s;2;;75;\r\n" +
-		"2026-12-19;отжимания;;20;1;20;;\r\n"
+	want := "\uFEFFДата;Упражнение;Вес, кг;Подходы;Число подходов;Повторы;Время, с;Объём, кг;Заметка\r\n" +
+		"2026-12-10;махи;16,5;2x20;2;40;;660;\r\n" +
+		"2026-12-12;планка;;30s+45s;2;;75;;\r\n" +
+		"2026-12-19;отжимания;;20;1;20;;;\r\n"
 	if string(data) != want {
 		t.Errorf("file:\n%q\nwant:\n%q", data, want)
 	}
@@ -667,7 +674,8 @@ func TestIDs(t *testing.T) {
 		"  #2   мхаи     16 кг   3×10      30 повторов   объём 480 кг\n" +
 		"  #3   планка           3×1 мин   3 мин\n" +
 		"\n" +
-		"Итого: 2 упражнения, 30 повторов, объём 480 кг, время 3 мин\n"
+		"Итого: 2 упражнения, 30 повторов, объём 480 кг, время 3 мин\n" +
+		"Серия: 2 дня подряд (рекорд)\n"
 	if got := c.ok("today", "--ids"); got != want {
 		t.Errorf("today --ids:\n%s\nwant:\n%s", got, want)
 	}
@@ -772,6 +780,56 @@ func TestEdit(t *testing.T) {
 	}
 }
 
+func TestNotes(t *testing.T) {
+	c := newCLI(t)
+
+	if got := c.ok("add", "махи", "16", "5x20", "--note", "  тяжело,\nплохо спал "); got !=
+		"Записано: махи, 16 кг, 5×20 — 100 повторов, объём 1600 кг\nЗаметка: тяжело, плохо спал\n" {
+		t.Errorf("add with a note: %q", got)
+	}
+	c.ok("add", "отжимания", "20+18", "-m", "без паузы")
+	c.ok("add", "планка", "3x60s")
+
+	// The note stands under its entry and does not break the columns.
+	want := "Сегодня, суббота, 19 декабря\n" +
+		"\n" +
+		"  махи        16 кг   5×20      100 повторов   объём 1600 кг\n" +
+		"    ↳ тяжело, плохо спал\n" +
+		"  отжимания           20+18     38 повторов\n" +
+		"    ↳ без паузы\n" +
+		"  планка              3×1 мин   3 мин\n" +
+		"\n" +
+		"Итого: 3 упражнения, 138 повторов, объём 1600 кг, время 3 мин\n"
+	if got := c.ok("today"); got != want {
+		t.Errorf("today:\n%s\nwant:\n%s", got, want)
+	}
+	if got := c.ok("log", "--ids"); !strings.Contains(got, "    ↳ тяжело, плохо спал\n") {
+		t.Errorf("log lost the note:\n%s", got)
+	}
+
+	// Editing the entry keeps its note; --note replaces it; "" removes it.
+	c.ok("edit", "1", "махи", "16", "5x25")
+	if got := c.ok("today"); !strings.Contains(got, "5×25") || !strings.Contains(got, "↳ тяжело, плохо спал") {
+		t.Errorf("edit dropped the note:\n%s", got)
+	}
+	c.ok("edit", "1", "--note", "техника хромала")
+	if got := c.ok("today"); !strings.Contains(got, "↳ техника хромала") || strings.Contains(got, "плохо спал") {
+		t.Errorf("edit --note:\n%s", got)
+	}
+	c.ok("edit", "1", "--note", "")
+	c.ok("edit", "2", "-m", "последняя")
+	if got := c.ok("today"); strings.Contains(got, "техника") || !strings.Contains(got, "↳ последняя") {
+		t.Errorf("edit --note \"\":\n%s", got)
+	}
+
+	if got := c.fail("add", "махи", "16", "5x20", "--note", strings.Repeat("я", 201)); !strings.Contains(got, "заметка длиннее 200") {
+		t.Errorf("long note: %q", got)
+	}
+	if got := c.fail("edit", "1", "--note", strings.Repeat("я", 201)); !strings.Contains(got, "заметка длиннее 200") {
+		t.Errorf("long note on edit: %q", got)
+	}
+}
+
 func TestBackup(t *testing.T) {
 	c := seedIDs(t)
 	db := c.app.getenv(dbEnv)
@@ -814,5 +872,133 @@ func TestCompletion(t *testing.T) {
 	}
 	if got := c.ok("help", "completion", "powershell"); !strings.Contains(got, "notepad $PROFILE") {
 		t.Errorf("powershell help is not localized:\n%s", got)
+	}
+}
+
+func TestStreakLine(t *testing.T) {
+	tests := []struct {
+		in   stats.Streak
+		want string
+	}{
+		{stats.Streak{}, ""},
+		{stats.Streak{Current: 1, Longest: 1, Today: true}, ""},
+		{stats.Streak{Current: 2, Longest: 2, Today: true}, "Серия: 2 дня подряд (рекорд)"},
+		{stats.Streak{Current: 5, Longest: 12, Today: true}, "Серия: 5 дней подряд (лучшая: 12)"},
+		{stats.Streak{Current: 21, Longest: 21}, "Серия: 21 день подряд (рекорд) — сегодня её можно продолжить"},
+		{stats.Streak{Current: 3, Longest: 4}, "Серия: 3 дня подряд (лучшая: 4) — сегодня её можно продолжить"},
+	}
+	for _, tt := range tests {
+		if got := streakLine(tt.in); got != tt.want {
+			t.Errorf("streakLine(%+v) = %q, want %q", tt.in, got, tt.want)
+		}
+	}
+}
+
+func TestStreaksInCommands(t *testing.T) {
+	c := newCLI(t)
+	for _, day := range []string{"15.12", "16.12", "17.12", "18.12"} {
+		c.ok("add", "-d", day, "махи", "16", "5x20")
+	}
+
+	// Four days in a row up to yesterday: the run is alive, today is not done.
+	want := "Сегодня записей нет.\nДобавить: trainlog add махи 16 5x20\n" +
+		"Серия: 4 дня подряд (рекорд) — сегодня её можно продолжить\n"
+	if got := c.ok("today"); got != want {
+		t.Errorf("today before the workout:\n%s\nwant:\n%s", got, want)
+	}
+
+	// A past day shows no streak: it is about now.
+	if got := c.ok("today", "-d", "16.12"); strings.Contains(got, "Серия") {
+		t.Errorf("a past day shows a streak:\n%s", got)
+	}
+
+	c.ok("add", "махи", "16", "5x20")
+	if got := c.ok("today"); !strings.HasSuffix(got, "Серия: 5 дней подряд (рекорд)\n") {
+		t.Errorf("today after the workout:\n%s", got)
+	}
+	if got := c.ok("week"); !strings.HasSuffix(got, "\nСерия: 5 дней подряд (рекорд)\n") {
+		t.Errorf("week:\n%s", got)
+	}
+	if got := c.ok("month"); !strings.HasSuffix(got, "\nСерия: 5 дней подряд (рекорд)\n") {
+		t.Errorf("month:\n%s", got)
+	}
+	// Another week or month is a report on the past, with no streak.
+	if got := c.ok("week", "-d", "10.12"); strings.Contains(got, "Серия") {
+		t.Errorf("past week shows a streak:\n%s", got)
+	}
+
+	// A gap breaks the run and the line goes away until a new one grows.
+	c.ok("undo")
+	c.ok("delete", "-y", "4")
+	if got := c.ok("today"); strings.Contains(got, "Серия") {
+		t.Errorf("a broken run still shows:\n%s", got)
+	}
+}
+
+func TestTrends(t *testing.T) {
+	c := newCLI(t)
+
+	// One week of data is not a trend yet.
+	c.ok("add", "-d", "17.12", "махи", "16", "5x20")
+	if got := c.ok("week"); strings.Contains(got, "Динамика") {
+		t.Errorf("a trend from one week:\n%s", got)
+	}
+	if got := c.ok("records"); strings.Contains(got, "Динамика") {
+		t.Errorf("a trend in records from one week:\n%s", got)
+	}
+
+	// The 8 weeks start on 26.10 and end with the current one (14–20.12).
+	// 20.10 lies before the window and must not show.
+	c.ok("add", "-d", "20.10", "махи", "16", "5x20")
+	c.ok("add", "-d", "24.11", "махи", "16", "5x40")
+	c.ok("add", "-d", "08.12", "махи", "16", "5x10")
+	c.ok("add", "-d", "08.12", "планка", "4x60s")
+	c.ok("add", "-d", "10.12", "планка", "2x60s")
+	c.ok("add", "-d", "16.12", "планка", "60s")
+
+	wantWeek := "\nДинамика за 8 недель (новее справа)\n" +
+		"  Тренировки   ▁▁▁▁▅▁██\n" +
+		"  Повторы      ▁▁▁▁█▁▃▅\n" +
+		"  Объём        ▁▁▁▁█▁▃▅\n" +
+		"  Время        ▁▁▁▁▁▁█▃\n"
+	if got := c.ok("week"); !strings.HasSuffix(got, wantWeek) {
+		t.Errorf("week:\n%s\nwant the end:%s", got, wantWeek)
+	}
+
+	// Six months, July to December: one day in October, one in November and
+	// four in December.
+	wantMonth := "\nДинамика за 6 месяцев (новее справа)\n" +
+		"  Тренировки   ▁▁▁▃▃█\n"
+	if got := c.ok("month"); !strings.Contains(got, wantMonth) {
+		t.Errorf("month:\n%s\nwant it to contain:%s", got, wantMonth)
+	}
+
+	// Records: weekly repetitions of махи and weekly time of планка.
+	records := c.ok("records")
+	for _, want := range []string{
+		"  Динамика              ▁▁▁▁█▁▃▅       повторы по неделям, 8 недель\n",
+		"  Динамика     ▁▁▁▁▁▁█▃   время по неделям, 8 недель\n",
+	} {
+		if !strings.Contains(records, want) {
+			t.Errorf("records:\n%s\nwant it to contain:\n%s", records, want)
+		}
+	}
+}
+
+func TestStreakAfterTrend(t *testing.T) {
+	c := newCLI(t)
+	// Two weeks with training and a run of two days ending today.
+	c.ok("add", "-d", "10.12", "махи", "16", "5x20")
+	c.ok("add", "-d", "18.12", "махи", "16", "5x20")
+	c.ok("add", "махи", "16", "5x20")
+
+	want := "\nДинамика за 8 недель (новее справа)\n" +
+		"  Тренировки   ▁▁▁▁▁▁▅█\n" +
+		"  Повторы      ▁▁▁▁▁▁▅█\n" +
+		"  Объём        ▁▁▁▁▁▁▅█\n" +
+		"\n" +
+		"Серия: 2 дня подряд (рекорд)\n"
+	if got := c.ok("week"); !strings.HasSuffix(got, want) {
+		t.Errorf("week:\n%s\nwant the end:%s", got, want)
 	}
 }

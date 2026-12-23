@@ -45,6 +45,7 @@ var (
 		{"Повторы", "reps"},
 		{"Время, с", "duration_s"},
 		{"Объём, кг", "volume_kg"},
+		{"Заметка", "note"},
 	}
 	setColumns = []column{
 		{"Дата", "date"},
@@ -128,6 +129,7 @@ func (f formatter) entryRow(it workout.Dated) []string {
 		reps,
 		duration,
 		f.weight(e.Volume()),
+		f.text(e.Note),
 	}
 }
 

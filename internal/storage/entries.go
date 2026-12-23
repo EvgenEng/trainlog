@@ -40,8 +40,8 @@ func (s *Store) Add(ctx context.Context, date workout.Date, e workout.Entry) (Re
 	}
 
 	res, err := tx.ExecContext(ctx, `
-		INSERT INTO entries (exercise_id, performed_on, logged_at, weight_g) VALUES (?, ?, ?, ?)`,
-		exerciseID, date.String(), now.Format(timestampLayout), int64(e.Weight),
+		INSERT INTO entries (exercise_id, performed_on, logged_at, weight_g, note) VALUES (?, ?, ?, ?, ?)`,
+		exerciseID, date.String(), now.Format(timestampLayout), int64(e.Weight), e.Note,
 	)
 	if err != nil {
 		return Record{}, fmt.Errorf("add entry: %w", err)
@@ -108,7 +108,7 @@ func (s *Store) Entries(ctx context.Context, from, to workout.Date) ([]Record, e
 
 // selectRecord lists the columns that scanRecord expects, in order.
 const selectRecord = `
-	SELECT e.id, e.exercise_id, e.performed_on, e.logged_at, e.weight_g, x.name
+	SELECT e.id, e.exercise_id, e.performed_on, e.logged_at, e.weight_g, e.note, x.name
 	FROM entries e
 	JOIN exercises x ON x.id = e.exercise_id`
 
@@ -118,7 +118,7 @@ func scanRecord(row interface{ Scan(...any) error }) (r Record, exerciseID int64
 		performedOn, ts string
 		weight          int64
 	)
-	if err := row.Scan(&r.ID, &exerciseID, &performedOn, &ts, &weight, &r.Exercise); err != nil {
+	if err := row.Scan(&r.ID, &exerciseID, &performedOn, &ts, &weight, &r.Note, &r.Exercise); err != nil {
 		return Record{}, 0, err
 	}
 	if r.Date, err = workout.ParseDate(performedOn); err != nil {
@@ -223,4 +223,30 @@ func entrySets(ctx context.Context, tx *sql.Tx, entryID int64) ([]workout.Set, e
 // AllEntries returns every entry in the diary, oldest first.
 func (s *Store) AllEntries(ctx context.Context) ([]Record, error) {
 	return s.Entries(ctx, workout.Date{Year: 1, Month: 1, Day: 1}, workout.Date{Year: 9999, Month: 12, Day: 31})
+}
+
+// Days returns every day that has at least one entry, oldest first.
+func (s *Store) Days(ctx context.Context) ([]workout.Date, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT performed_on FROM entries ORDER BY performed_on`)
+	if err != nil {
+		return nil, fmt.Errorf("list days: %w", err)
+	}
+	defer rows.Close()
+
+	var days []workout.Date
+	for rows.Next() {
+		var text string
+		if err := rows.Scan(&text); err != nil {
+			return nil, fmt.Errorf("list days: %w", err)
+		}
+		d, err := workout.ParseDate(text)
+		if err != nil {
+			return nil, fmt.Errorf("list days: %w", err)
+		}
+		days = append(days, d)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list days: %w", err)
+	}
+	return days, nil
 }

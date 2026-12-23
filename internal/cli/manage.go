@@ -136,16 +136,20 @@ func confirm(in io.Reader, out io.Writer, question string) (bool, error) {
 }
 
 func newEditCmd(s *session) *cobra.Command {
-	var day string
+	var day, note string
 
 	cmd := &cobra.Command{
 		Use:   "edit <номер> [<упражнение> [вес] <подходы>]",
 		Short: "Исправить запись или её дату",
 		Long: `Заменяет содержимое записи с указанным номером. Можно поменять только день,
-только запись или и то и другое. Номера показывает trainlog log --ids.`,
+только запись, только заметку или всё сразу. Заметка остаётся прежней, пока вы
+не укажете --note; пустая заметка (--note "") её убирает.
+Номера показывает trainlog log --ids.`,
 		Example: `  trainlog edit 42 махи 16 5x15
   trainlog edit 42 --date вчера
-  trainlog edit 42 махи 16 5x15 --date 18.12`,
+  trainlog edit 42 махи 16 5x15 --date 18.12
+  trainlog edit 42 --note "техника хромала"
+  trainlog edit 42 --note ""`,
 		Args: func(_ *cobra.Command, args []string) error {
 			if len(args) == 0 {
 				return errors.New("укажите номер записи; " + idsHint)
@@ -157,8 +161,9 @@ func newEditCmd(s *session) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if len(args) == 1 && day == "" {
-				return errors.New("укажите новую запись, --date или и то и другое")
+			noteGiven := cmd.Flags().Changed("note")
+			if len(args) == 1 && day == "" && !noteGiven {
+				return errors.New("укажите новую запись, --date, --note или всё сразу")
 			}
 
 			var e workout.Entry
@@ -194,6 +199,12 @@ func newEditCmd(s *session) *cobra.Command {
 			if len(args) == 1 {
 				e = old.Entry
 			}
+			e.Note = old.Note
+			if noteGiven {
+				if e.Note, err = workout.CleanNote(note); err != nil {
+					return err
+				}
+			}
 			if day == "" {
 				date = old.Date
 			}
@@ -207,6 +218,7 @@ func newEditCmd(s *session) *cobra.Command {
 		},
 	}
 	cmd.Flags().VarP(namedString{&day, "date"}, "date", "d", "новый день тренировки: вчера, 18.12, 2026-12-18")
+	cmd.Flags().VarP(namedString{&note, "text"}, "note", "m", "новая заметка; пустая убирает заметку")
 
 	return cmd
 }

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/EvgenEng/trainlog/internal/stats"
 	"github.com/EvgenEng/trainlog/internal/workout"
 )
 
@@ -133,3 +134,21 @@ type namedString struct {
 func (f namedString) String() string     { return *f.value }
 func (f namedString) Set(v string) error { *f.value = v; return nil }
 func (f namedString) Type() string       { return f.name }
+
+// streakLine renders the run of training days: "Серия: 5 дней подряд (рекорд)".
+// It is empty for a run shorter than two days, which is not yet worth a line.
+func streakLine(s stats.Streak) string {
+	if s.Current < 2 {
+		return ""
+	}
+	line := "Серия: " + countOf(s.Current, "день", "дня", "дней") + " подряд"
+	if s.Current >= s.Longest {
+		line += " (рекорд)"
+	} else {
+		line += " (лучшая: " + strconv.Itoa(s.Longest) + ")"
+	}
+	if !s.Today {
+		line += " — сегодня её можно продолжить"
+	}
+	return line
+}

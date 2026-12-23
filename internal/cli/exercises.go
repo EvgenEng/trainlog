@@ -79,7 +79,8 @@ func newRecordsCmd(s *session) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			records := stats.PersonalRecords(dated(all))
+			items := dated(all)
+			records := stats.PersonalRecords(items)
 
 			if len(args) > 0 {
 				name := strings.Join(args, " ")
@@ -87,7 +88,7 @@ func newRecordsCmd(s *session) *cobra.Command {
 					return err
 				}
 			}
-			return printRecords(cmd.OutOrStdout(), records, s.today())
+			return printRecords(cmd.OutOrStdout(), records, s.today(), recordTrends(items, s.today()))
 		},
 	}
 }
@@ -103,7 +104,48 @@ func filterRecords(records []stats.Records, name string) ([]stats.Records, error
 	return nil, notFound(name, names)
 }
 
-func printRecords(w io.Writer, records []stats.Records, today workout.Date) error {
+// recordTrendWeeks is how many weeks the sparkline of an exercise covers.
+const recordTrendWeeks = 8
+
+// recordTrends draws, for each exercise, the weekly work of the last weeks:
+// repetitions, or time under load for timed exercises. An exercise that was
+// trained in fewer than two of those weeks has no trend. The map is keyed by
+// workout.ExerciseKey.
+func recordTrends(items []workout.Dated, today workout.Date) map[string]string {
+	before := func(p stats.Period) stats.Period { return stats.Week(p.From.AddDays(-1)) }
+	series := stats.Series(items, stats.Week(today), recordTrendWeeks, before)
+
+	type weekly struct {
+		values []int64
+		active int
+	}
+	byKey := make(map[string]*weekly)
+	for i, week := range series {
+		for _, e := range week.Exercises {
+			key := workout.ExerciseKey(e.Name)
+			w := byKey[key]
+			if w == nil {
+				w = &weekly{values: make([]int64, len(series))}
+				byKey[key] = w
+			}
+			w.values[i] = int64(e.Reps)
+			if e.Reps == 0 {
+				w.values[i] = int64(e.Duration)
+			}
+			w.active++
+		}
+	}
+
+	trends := make(map[string]string)
+	for key, w := range byKey {
+		if w.active >= 2 {
+			trends[key] = stats.Sparkline(w.values)
+		}
+	}
+	return trends
+}
+
+func printRecords(w io.Writer, records []stats.Records, today workout.Date, trends map[string]string) error {
 	if len(records) == 0 {
 		_, err := fmt.Fprintln(w, "Записей пока нет. Добавить: trainlog add махи 16 5x20")
 		return err
@@ -132,6 +174,13 @@ func printRecords(w io.Writer, records []stats.Records, today workout.Date) erro
 		}
 		if r.DayVolume.Set() {
 			line("Объём за тренировку", r.DayVolume.Value.String(), r.DayVolume.Date)
+		}
+		if trend := trends[workout.ExerciseKey(r.Name)]; trend != "" {
+			what := "повторы"
+			if !r.SetReps.Set() {
+				what = "время"
+			}
+			fmt.Fprintf(tw, "  Динамика\t%s\t%s по неделям, %s\n", trend, what, countOf(recordTrendWeeks, "неделя", "недели", "недель"))
 		}
 		if err := tw.Flush(); err != nil {
 			return err

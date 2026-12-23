@@ -10,7 +10,7 @@ import (
 )
 
 func newAddCmd(s *session) *cobra.Command {
-	var day string
+	var day, note string
 
 	cmd := &cobra.Command{
 		Use:     "add <упражнение> [вес] <подходы>",
@@ -20,7 +20,8 @@ func newAddCmd(s *session) *cobra.Command {
 подходы 5x20, 20+18+15 или 20; время 3x60s; вес перед подходами.`,
 		Example: `  trainlog add махи 16 5x20
   trainlog add отжимания 20+18+15
-  trainlog add планка 3x60s --date вчера`,
+  trainlog add планка 3x60s --date вчера
+  trainlog add махи 16 5x20 --note "тяжело, плохо спал"`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			today := s.today()
 			date, err := parseDay(day, today)
@@ -33,6 +34,9 @@ func newAddCmd(s *session) *cobra.Command {
 
 			e, err := workout.Parse(args)
 			if err != nil {
+				return err
+			}
+			if e.Note, err = workout.CleanNote(note); err != nil {
 				return err
 			}
 
@@ -59,6 +63,11 @@ func newAddCmd(s *session) *cobra.Command {
 			if _, err := fmt.Fprintf(out, "%s: %s\n", prefix, summary(rec.Entry)); err != nil {
 				return err
 			}
+			if rec.Note != "" {
+				if _, err := fmt.Fprintf(out, "Заметка: %s\n", rec.Note); err != nil {
+					return err
+				}
+			}
 			if hint := typoHint(rec.Exercise, known); hint != "" {
 				_, err = fmt.Fprintln(out, hint)
 			}
@@ -66,6 +75,8 @@ func newAddCmd(s *session) *cobra.Command {
 		},
 	}
 	cmd.Flags().VarP(namedString{&day, "date"}, "date", "d", "день тренировки: вчера, 18.12, 2026-12-18 (по умолчанию сегодня)")
+
+	cmd.Flags().VarP(namedString{&note, "text"}, "note", "m", "заметка к записи, до 200 символов: \"тяжело, плохо спал\"")
 
 	return cmd
 }

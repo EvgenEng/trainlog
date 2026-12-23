@@ -58,12 +58,12 @@ func TestEntryFormatting(t *testing.T) {
 		wantSets     string
 		wantNotation string
 	}{
-		{Entry{"махи", 16 * Kilogram, reps(20, 20, 20, 20, 20)}, "5×20", "махи 16 5x20"},
-		{Entry{"махи", 16 * Kilogram, reps(20)}, "20", "махи 16 20"},
-		{Entry{"отжимания", 0, reps(20, 18, 15)}, "20+18+15", "отжимания 20+18+15"},
-		{Entry{"жим", 16500 * Gram, reps(8, 8)}, "2×8", "жим 16,5 2x8"},
-		{Entry{"планка", 0, timed(time.Minute, time.Minute, time.Minute)}, "3×1 мин", "планка 3x60s"},
-		{Entry{"планка", 0, timed(90*time.Second, 60*time.Second)}, "1 мин 30 с + 1 мин", "планка 90s+60s"},
+		{Entry{Exercise: "махи", Weight: 16 * Kilogram, Sets: reps(20, 20, 20, 20, 20)}, "5×20", "махи 16 5x20"},
+		{Entry{Exercise: "махи", Weight: 16 * Kilogram, Sets: reps(20)}, "20", "махи 16 20"},
+		{Entry{Exercise: "отжимания", Weight: 0, Sets: reps(20, 18, 15)}, "20+18+15", "отжимания 20+18+15"},
+		{Entry{Exercise: "жим", Weight: 16500 * Gram, Sets: reps(8, 8)}, "2×8", "жим 16,5 2x8"},
+		{Entry{Exercise: "планка", Weight: 0, Sets: timed(time.Minute, time.Minute, time.Minute)}, "3×1 мин", "планка 3x60s"},
+		{Entry{Exercise: "планка", Weight: 0, Sets: timed(90*time.Second, 60*time.Second)}, "1 мин 30 с + 1 мин", "планка 90s+60s"},
 	}
 
 	for _, tt := range tests {

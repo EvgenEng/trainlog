@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -20,6 +21,10 @@ type periodKind struct {
 	use, alias, short, example string
 	of                         func(workout.Date) stats.Period
 	title                      func(p stats.Period, today workout.Date) string
+	// trend is how many periods the sparklines cover, and trendName names
+	// that many of them: "8 недель".
+	trend     int
+	trendName func(n int) string
 }
 
 var weekKind = periodKind{
@@ -28,7 +33,11 @@ var weekKind = periodKind{
 	short: "Статистика за неделю и сравнение с прошлой",
 	example: `  trainlog week
   trainlog week --date 01.12`,
-	of: stats.Week,
+	of:    stats.Week,
+	trend: 8,
+	trendName: func(n int) string {
+		return countOf(n, "неделя", "недели", "недель")
+	},
 	title: func(p stats.Period, today workout.Date) string {
 		_, n := p.From.Time().ISOWeek()
 		s := "Неделя " + strconv.Itoa(n) + ": " + formatRange(p, today)
@@ -45,7 +54,11 @@ var monthKind = periodKind{
 	short: "Статистика за месяц и сравнение с прошлым",
 	example: `  trainlog month
   trainlog month --date 01.11`,
-	of: stats.Month,
+	of:    stats.Month,
+	trend: 6,
+	trendName: func(n int) string {
+		return countOf(n, "месяц", "месяца", "месяцев")
+	},
 	title: func(p stats.Period, today workout.Date) string {
 		s := monthsNominative[p.From.Month-1] + " " + strconv.Itoa(p.From.Year)
 		if p.Contains(today) {
@@ -96,14 +109,33 @@ func newPeriodCmd(s *session, kind periodKind) *cobra.Command {
 			}
 			defer store.Close()
 
-			records, err := store.Entries(cmd.Context(), prev.From, cur.To)
+			before := func(p stats.Period) stats.Period { return kind.of(p.From.AddDays(-1)) }
+			oldest := stats.Oldest(cur, kind.trend, before)
+			records, err := store.Entries(cmd.Context(), oldest.From, cur.To)
 			if err != nil {
 				return err
 			}
 			items := dated(records)
 
+			var extra []string
+			series := stats.Series(items, cur, kind.trend, before)
+			if stats.ActivePeriods(series) >= 2 {
+				extra = append(extra, trendLines(series, kind.trendName(kind.trend))...)
+			}
+			if cur.Contains(today) {
+				streak, err := currentStreak(cmd.Context(), store, today)
+				if err != nil {
+					return err
+				}
+				if streak != "" {
+					if len(extra) > 0 {
+						extra = append(extra, "")
+					}
+					extra = append(extra, streak)
+				}
+			}
 			return printPeriod(cmd.OutOrStdout(), kind.title(cur, today), formatRange(base, today),
-				stats.Summarize(items, cur), stats.Summarize(items, base))
+				stats.Summarize(items, cur), stats.Summarize(items, base), extra)
 		},
 	}
 	cmd.Flags().VarP(namedString{&day, "date"}, "date", "d", "любой день нужного периода: 01.12, 2026-12-01")
@@ -111,7 +143,9 @@ func newPeriodCmd(s *session, kind periodKind) *cobra.Command {
 	return cmd
 }
 
-func printPeriod(w io.Writer, title, baseRange string, cur, base stats.Summary) error {
+// printPeriod prints the statistics of a period. The extra lines, if any, go
+// after them, set off by an empty line.
+func printPeriod(w io.Writer, title, baseRange string, cur, base stats.Summary, extra []string) error {
 	fmt.Fprintln(w, title)
 	if cur.Days == 0 {
 		_, err := fmt.Fprintln(w, "\nЗаписей нет.")
@@ -158,7 +192,46 @@ func printPeriod(w io.Writer, title, baseRange string, cur, base stats.Summary) 
 		}
 		fmt.Fprintf(tw, "  %s\n", strings.Join(cols, "\t"))
 	}
-	return tw.Flush()
+	if err := tw.Flush(); err != nil {
+		return err
+	}
+
+	if len(extra) > 0 {
+		fmt.Fprintln(w)
+		for _, line := range extra {
+			fmt.Fprintln(w, line)
+		}
+	}
+	return nil
+}
+
+// trendLines draws one sparkline per measure over the periods of series,
+// oldest first. Measures that are zero everywhere are left out.
+func trendLines(series []stats.Summary, name string) []string {
+	lines := []string{"Динамика за " + name + " (новее справа)"}
+
+	pick := func(f func(stats.Summary) int64) []int64 {
+		v := make([]int64, len(series))
+		for i, s := range series {
+			v[i] = f(s)
+		}
+		return v
+	}
+	rows := []struct {
+		label  string
+		values []int64
+	}{
+		{"Тренировки", pick(func(s stats.Summary) int64 { return int64(s.Days) })},
+		{"Повторы", pick(func(s stats.Summary) int64 { return int64(s.Reps) })},
+		{"Объём", pick(func(s stats.Summary) int64 { return int64(s.Volume) })},
+		{"Время", pick(func(s stats.Summary) int64 { return int64(s.Duration) })},
+	}
+	for _, r := range rows {
+		if slices.Max(r.values) > 0 {
+			lines = append(lines, fmt.Sprintf("  %-13s%s", r.label, stats.Sparkline(r.values)))
+		}
+	}
+	return lines
 }
 
 // percent renders the change from prev to cur: "+8%", "−5%", "0%".

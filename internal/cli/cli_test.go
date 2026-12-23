@@ -129,7 +129,8 @@ func TestAddAndToday(t *testing.T) {
 		"  Отжимания           21         21 повтор\n" +
 		"  планка              3×1 мин    3 мин\n" +
 		"\n" +
-		"Итого: 3 упражнения, 174 повтора, объём 1600 кг, время 3 мин\n"
+		"Итого: 3 упражнения, 174 повтора, объём 1600 кг, время 3 мин\n" +
+		"Серия: 2 дня подряд (рекорд)\n"
 	if got := c.ok("today"); got != wantToday {
 		t.Errorf("today:\n%s\nwant:\n%s", got, wantToday)
 	}
@@ -667,7 +668,8 @@ func TestIDs(t *testing.T) {
 		"  #2   мхаи     16 кг   3×10      30 повторов   объём 480 кг\n" +
 		"  #3   планка           3×1 мин   3 мин\n" +
 		"\n" +
-		"Итого: 2 упражнения, 30 повторов, объём 480 кг, время 3 мин\n"
+		"Итого: 2 упражнения, 30 повторов, объём 480 кг, время 3 мин\n" +
+		"Серия: 2 дня подряд (рекорд)\n"
 	if got := c.ok("today", "--ids"); got != want {
 		t.Errorf("today --ids:\n%s\nwant:\n%s", got, want)
 	}
@@ -864,5 +866,65 @@ func TestCompletion(t *testing.T) {
 	}
 	if got := c.ok("help", "completion", "powershell"); !strings.Contains(got, "notepad $PROFILE") {
 		t.Errorf("powershell help is not localized:\n%s", got)
+	}
+}
+
+func TestStreakLine(t *testing.T) {
+	tests := []struct {
+		in   stats.Streak
+		want string
+	}{
+		{stats.Streak{}, ""},
+		{stats.Streak{Current: 1, Longest: 1, Today: true}, ""},
+		{stats.Streak{Current: 2, Longest: 2, Today: true}, "Серия: 2 дня подряд (рекорд)"},
+		{stats.Streak{Current: 5, Longest: 12, Today: true}, "Серия: 5 дней подряд (лучшая: 12)"},
+		{stats.Streak{Current: 21, Longest: 21}, "Серия: 21 день подряд (рекорд) — сегодня её можно продолжить"},
+		{stats.Streak{Current: 3, Longest: 4}, "Серия: 3 дня подряд (лучшая: 4) — сегодня её можно продолжить"},
+	}
+	for _, tt := range tests {
+		if got := streakLine(tt.in); got != tt.want {
+			t.Errorf("streakLine(%+v) = %q, want %q", tt.in, got, tt.want)
+		}
+	}
+}
+
+func TestStreaksInCommands(t *testing.T) {
+	c := newCLI(t)
+	for _, day := range []string{"15.12", "16.12", "17.12", "18.12"} {
+		c.ok("add", "-d", day, "махи", "16", "5x20")
+	}
+
+	// Four days in a row up to yesterday: the run is alive, today is not done.
+	want := "Сегодня записей нет.\nДобавить: trainlog add махи 16 5x20\n" +
+		"Серия: 4 дня подряд (рекорд) — сегодня её можно продолжить\n"
+	if got := c.ok("today"); got != want {
+		t.Errorf("today before the workout:\n%s\nwant:\n%s", got, want)
+	}
+
+	// A past day shows no streak: it is about now.
+	if got := c.ok("today", "-d", "16.12"); strings.Contains(got, "Серия") {
+		t.Errorf("a past day shows a streak:\n%s", got)
+	}
+
+	c.ok("add", "махи", "16", "5x20")
+	if got := c.ok("today"); !strings.HasSuffix(got, "Серия: 5 дней подряд (рекорд)\n") {
+		t.Errorf("today after the workout:\n%s", got)
+	}
+	if got := c.ok("week"); !strings.HasSuffix(got, "\nСерия: 5 дней подряд (рекорд)\n") {
+		t.Errorf("week:\n%s", got)
+	}
+	if got := c.ok("month"); !strings.HasSuffix(got, "\nСерия: 5 дней подряд (рекорд)\n") {
+		t.Errorf("month:\n%s", got)
+	}
+	// Another week or month is a report on the past, with no streak.
+	if got := c.ok("week", "-d", "10.12"); strings.Contains(got, "Серия") {
+		t.Errorf("past week shows a streak:\n%s", got)
+	}
+
+	// A gap breaks the run and the line goes away until a new one grows.
+	c.ok("undo")
+	c.ok("delete", "-y", "4")
+	if got := c.ok("today"); strings.Contains(got, "Серия") {
+		t.Errorf("a broken run still shows:\n%s", got)
 	}
 }

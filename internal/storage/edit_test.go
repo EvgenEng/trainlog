@@ -9,6 +9,8 @@ import (
 	"reflect"
 	"testing"
 	"time"
+
+	"github.com/EvgenEng/trainlog/internal/workout"
 )
 
 func TestGetAndDelete(t *testing.T) {
@@ -203,5 +205,30 @@ func TestOpenUpgradesADatabaseWithoutNotes(t *testing.T) {
 	r, err := s.Get(ctx, 1)
 	if err != nil || r.Exercise != "махи" || r.Note != "" || r.TotalReps() != 20 {
 		t.Errorf("Get = %+v, %v", r, err)
+	}
+}
+
+func TestDays(t *testing.T) {
+	ctx := context.Background()
+	s := openTest(t)
+
+	if days, err := s.Days(ctx); err != nil || len(days) != 0 {
+		t.Fatalf("Days of an empty diary = %v, %v", days, err)
+	}
+	for _, in := range []struct {
+		day  workout.Date
+		line string
+	}{
+		{date(2026, 12, 19), "махи 16 5x20"},
+		{date(2026, 12, 17), "планка 3x60s"},
+		{date(2026, 12, 19), "отжимания 20"},
+	} {
+		if _, err := s.Add(ctx, in.day, mustParse(t, in.line)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := []workout.Date{date(2026, 12, 17), date(2026, 12, 19)}
+	if days, err := s.Days(ctx); err != nil || !reflect.DeepEqual(days, want) {
+		t.Errorf("Days = %v, %v; want %v", days, err, want)
 	}
 }

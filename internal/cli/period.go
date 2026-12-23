@@ -102,8 +102,18 @@ func newPeriodCmd(s *session, kind periodKind) *cobra.Command {
 			}
 			items := dated(records)
 
+			var extra []string
+			if cur.Contains(today) {
+				streak, err := currentStreak(cmd.Context(), store, today)
+				if err != nil {
+					return err
+				}
+				if streak != "" {
+					extra = append(extra, streak)
+				}
+			}
 			return printPeriod(cmd.OutOrStdout(), kind.title(cur, today), formatRange(base, today),
-				stats.Summarize(items, cur), stats.Summarize(items, base))
+				stats.Summarize(items, cur), stats.Summarize(items, base), extra)
 		},
 	}
 	cmd.Flags().VarP(namedString{&day, "date"}, "date", "d", "любой день нужного периода: 01.12, 2026-12-01")
@@ -111,7 +121,9 @@ func newPeriodCmd(s *session, kind periodKind) *cobra.Command {
 	return cmd
 }
 
-func printPeriod(w io.Writer, title, baseRange string, cur, base stats.Summary) error {
+// printPeriod prints the statistics of a period. The extra lines, if any, go
+// after them, set off by an empty line.
+func printPeriod(w io.Writer, title, baseRange string, cur, base stats.Summary, extra []string) error {
 	fmt.Fprintln(w, title)
 	if cur.Days == 0 {
 		_, err := fmt.Fprintln(w, "\nЗаписей нет.")
@@ -158,7 +170,17 @@ func printPeriod(w io.Writer, title, baseRange string, cur, base stats.Summary) 
 		}
 		fmt.Fprintf(tw, "  %s\n", strings.Join(cols, "\t"))
 	}
-	return tw.Flush()
+	if err := tw.Flush(); err != nil {
+		return err
+	}
+
+	if len(extra) > 0 {
+		fmt.Fprintln(w)
+		for _, line := range extra {
+			fmt.Fprintln(w, line)
+		}
+	}
+	return nil
 }
 
 // percent renders the change from prev to cur: "+8%", "−5%", "0%".

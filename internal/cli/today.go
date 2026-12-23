@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"strconv"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/EvgenEng/trainlog/internal/stats"
 	"github.com/EvgenEng/trainlog/internal/storage"
 	"github.com/EvgenEng/trainlog/internal/workout"
 )
@@ -45,7 +47,13 @@ func newTodayCmd(s *session) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return printDay(cmd.OutOrStdout(), date, today, records, ids)
+			var streak string
+			if date == today {
+				if streak, err = currentStreak(cmd.Context(), store, today); err != nil {
+					return err
+				}
+			}
+			return printDay(cmd.OutOrStdout(), date, today, records, ids, streak)
 		},
 	}
 	cmd.Flags().VarP(namedString{&day, "date"}, "date", "d", "показать другой день: вчера, 18.12, 2026-12-18")
@@ -54,7 +62,17 @@ func newTodayCmd(s *session) *cobra.Command {
 	return cmd
 }
 
-func printDay(w io.Writer, date, today workout.Date, records []storage.Record, ids bool) error {
+// currentStreak renders the run of training days that ends today.
+func currentStreak(ctx context.Context, store *storage.Store, today workout.Date) (string, error) {
+	days, err := store.Days(ctx)
+	if err != nil {
+		return "", err
+	}
+	return streakLine(stats.Streaks(days, today)), nil
+}
+
+// printDay prints one day. A non-empty streak is added as a last line.
+func printDay(w io.Writer, date, today workout.Date, records []storage.Record, ids bool, streak string) error {
 	if len(records) == 0 {
 		var when string
 		switch date {
@@ -65,15 +83,28 @@ func printDay(w io.Writer, date, today workout.Date, records []storage.Record, i
 		default:
 			when = "За " + dayMonth(date, today)
 		}
-		_, err := fmt.Fprintf(w, "%s записей нет.\nДобавить: trainlog add махи 16 5x20\n", when)
-		return err
+		if _, err := fmt.Fprintf(w, "%s записей нет.\nДобавить: trainlog add махи 16 5x20\n", when); err != nil {
+			return err
+		}
+		return writeLine(w, streak)
 	}
 
 	fmt.Fprintf(w, "%s\n\n", dayTitle(date, today))
 	if err := writeEntries(w, records, ids); err != nil {
 		return err
 	}
-	_, err := fmt.Fprintf(w, "\nИтого: %s\n", summarize(records))
+	if _, err := fmt.Fprintf(w, "\nИтого: %s\n", summarize(records)); err != nil {
+		return err
+	}
+	return writeLine(w, streak)
+}
+
+// writeLine prints s and a line break, or nothing if s is empty.
+func writeLine(w io.Writer, s string) error {
+	if s == "" {
+		return nil
+	}
+	_, err := fmt.Fprintln(w, s)
 	return err
 }
 

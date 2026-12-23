@@ -24,6 +24,8 @@ type Entry struct {
 	Exercise string
 	Weight   Weight // zero means bodyweight
 	Sets     []Set
+	// Note is an optional remark about the entry: "тяжело, плохо спал".
+	Note string
 }
 
 // Timed reports whether the entry is measured in time. The parser

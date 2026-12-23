@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
@@ -123,5 +124,84 @@ func TestBackup(t *testing.T) {
 
 	if err := s.Backup(ctx, path); !errors.Is(err, os.ErrExist) {
 		t.Errorf("second backup to the same path: %v, want os.ErrExist", err)
+	}
+}
+
+func TestNotes(t *testing.T) {
+	ctx := context.Background()
+	s := openTest(t)
+	day := date(2026, 12, 19)
+
+	e := mustParse(t, "махи 16 5x20")
+	e.Note = "тяжело, плохо спал"
+	added, err := s.Add(ctx, day, e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := s.Add(ctx, day, mustParse(t, "планка 3x60s"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := s.Entries(ctx, day, day)
+	if err != nil || len(got) != 2 || got[0].Note != e.Note || got[1].Note != "" {
+		t.Fatalf("Entries = %+v, %v", got, err)
+	}
+
+	// Update replaces the note, and an empty one removes it.
+	e.Note = "лучше"
+	_, after, err := s.Update(ctx, added.ID, day, e)
+	if err != nil || after.Note != "лучше" {
+		t.Fatalf("Update = %+v, %v", after, err)
+	}
+	e.Note = ""
+	if _, _, err := s.Update(ctx, added.ID, day, e); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := s.Get(ctx, added.ID); err != nil || r.Note != "" {
+		t.Errorf("Get after clearing = %+v, %v", r, err)
+	}
+	if r, err := s.Get(ctx, plain.ID); err != nil || r.Note != "" {
+		t.Errorf("another entry changed: %+v, %v", r, err)
+	}
+}
+
+// A diary made by trainlog v0.5 has no notes column. Opening it with the new
+// version adds the column and keeps every entry.
+func TestOpenUpgradesADatabaseWithoutNotes(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "trainlog.db")
+
+	db, err := sql.Open("sqlite", dsn(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := migrations.ReadFile("migrations/0001_init.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		string(first),
+		`INSERT INTO exercises (id, key, name, created_at) VALUES (1, 'махи', 'махи', '2026-12-01T10:00:00Z')`,
+		`INSERT INTO entries (id, exercise_id, performed_on, logged_at, weight_g) VALUES (1, 1, '2026-12-01', '2026-12-01T10:00:00Z', 16000)`,
+		`INSERT INTO sets (entry_id, position, reps, duration_s) VALUES (1, 0, 20, 0)`,
+		`PRAGMA user_version = 1`,
+	} {
+		if _, err := db.ExecContext(ctx, q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	s, err := Open(ctx, path)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer s.Close()
+	r, err := s.Get(ctx, 1)
+	if err != nil || r.Exercise != "махи" || r.Note != "" || r.TotalReps() != 20 {
+		t.Errorf("Get = %+v, %v", r, err)
 	}
 }

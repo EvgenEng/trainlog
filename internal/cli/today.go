@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"strconv"
@@ -79,7 +80,10 @@ func printDay(w io.Writer, date, today workout.Date, records []storage.Record, i
 // writeEntries prints records as an aligned table, one entry per line,
 // optionally prefixed with entry numbers.
 func writeEntries(w io.Writer, records []storage.Record, ids bool) error {
-	tw := tabwriter.NewWriter(w, 0, 0, 3, ' ', 0)
+	// The table is laid out first, and the notes are put under their rows
+	// afterwards: a line without tabs in the middle would break the columns.
+	var table bytes.Buffer
+	tw := tabwriter.NewWriter(&table, 0, 0, 3, ' ', 0)
 	for _, r := range records {
 		weight := ""
 		if r.Weight > 0 {
@@ -91,7 +95,22 @@ func writeEntries(w io.Writer, records []storage.Record, ids bool) error {
 		}
 		fmt.Fprintf(tw, "  %s%s\t%s\t%s\t%s\n", id, r.Exercise, weight, r.FormatSets(), strings.Join(totals(r.Entry), "\t"))
 	}
-	return tw.Flush()
+	if err := tw.Flush(); err != nil {
+		return err
+	}
+
+	lines := strings.SplitAfter(table.String(), "\n")
+	for i, r := range records {
+		if _, err := io.WriteString(w, lines[i]); err != nil {
+			return err
+		}
+		if r.Note != "" {
+			if _, err := fmt.Fprintf(w, "    ↳ %s\n", r.Note); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // summarize totals records: "3 упражнения, 148 повторов, объём 2368 кг".

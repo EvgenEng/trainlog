@@ -606,10 +606,10 @@ func TestExport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "\uFEFFДата;Упражнение;Вес, кг;Подходы;Число подходов;Повторы;Время, с;Объём, кг\r\n" +
-		"2026-12-10;махи;16,5;2x20;2;40;;660\r\n" +
-		"2026-12-12;планка;;30s+45s;2;;75;\r\n" +
-		"2026-12-19;отжимания;;20;1;20;;\r\n"
+	want := "\uFEFFДата;Упражнение;Вес, кг;Подходы;Число подходов;Повторы;Время, с;Объём, кг;Заметка\r\n" +
+		"2026-12-10;махи;16,5;2x20;2;40;;660;\r\n" +
+		"2026-12-12;планка;;30s+45s;2;;75;;\r\n" +
+		"2026-12-19;отжимания;;20;1;20;;;\r\n"
 	if string(data) != want {
 		t.Errorf("file:\n%q\nwant:\n%q", data, want)
 	}
@@ -769,6 +769,56 @@ func TestEdit(t *testing.T) {
 		if got := c.fail(tt.args...); !strings.Contains(got, tt.want) {
 			t.Errorf("%v: %q, want it to contain %q", tt.args, got, tt.want)
 		}
+	}
+}
+
+func TestNotes(t *testing.T) {
+	c := newCLI(t)
+
+	if got := c.ok("add", "махи", "16", "5x20", "--note", "  тяжело,\nплохо спал "); got !=
+		"Записано: махи, 16 кг, 5×20 — 100 повторов, объём 1600 кг\nЗаметка: тяжело, плохо спал\n" {
+		t.Errorf("add with a note: %q", got)
+	}
+	c.ok("add", "отжимания", "20+18", "-m", "без паузы")
+	c.ok("add", "планка", "3x60s")
+
+	// The note stands under its entry and does not break the columns.
+	want := "Сегодня, суббота, 19 декабря\n" +
+		"\n" +
+		"  махи        16 кг   5×20      100 повторов   объём 1600 кг\n" +
+		"    ↳ тяжело, плохо спал\n" +
+		"  отжимания           20+18     38 повторов\n" +
+		"    ↳ без паузы\n" +
+		"  планка              3×1 мин   3 мин\n" +
+		"\n" +
+		"Итого: 3 упражнения, 138 повторов, объём 1600 кг, время 3 мин\n"
+	if got := c.ok("today"); got != want {
+		t.Errorf("today:\n%s\nwant:\n%s", got, want)
+	}
+	if got := c.ok("log", "--ids"); !strings.Contains(got, "    ↳ тяжело, плохо спал\n") {
+		t.Errorf("log lost the note:\n%s", got)
+	}
+
+	// Editing the entry keeps its note; --note replaces it; "" removes it.
+	c.ok("edit", "1", "махи", "16", "5x25")
+	if got := c.ok("today"); !strings.Contains(got, "5×25") || !strings.Contains(got, "↳ тяжело, плохо спал") {
+		t.Errorf("edit dropped the note:\n%s", got)
+	}
+	c.ok("edit", "1", "--note", "техника хромала")
+	if got := c.ok("today"); !strings.Contains(got, "↳ техника хромала") || strings.Contains(got, "плохо спал") {
+		t.Errorf("edit --note:\n%s", got)
+	}
+	c.ok("edit", "1", "--note", "")
+	c.ok("edit", "2", "-m", "последняя")
+	if got := c.ok("today"); strings.Contains(got, "техника") || !strings.Contains(got, "↳ последняя") {
+		t.Errorf("edit --note \"\":\n%s", got)
+	}
+
+	if got := c.fail("add", "махи", "16", "5x20", "--note", strings.Repeat("я", 201)); !strings.Contains(got, "заметка длиннее 200") {
+		t.Errorf("long note: %q", got)
+	}
+	if got := c.fail("edit", "1", "--note", strings.Repeat("я", 201)); !strings.Contains(got, "заметка длиннее 200") {
+		t.Errorf("long note on edit: %q", got)
 	}
 }
 

@@ -415,7 +415,13 @@ func TestWeekAndMonth(t *testing.T) {
 		"По упражнениям\n" +
 		"  махи        2 тренировки   160 повторов   объём 2560 кг\n" +
 		"  отжимания   1 тренировка   45 повторов\n" +
-		"  планка      1 тренировка   3 мин\n"
+		"  планка      1 тренировка   3 мин\n" +
+		"\n" +
+		"Динамика за 8 недель (новее справа)\n" +
+		"  Тренировки   ▁▁▁▁▁▁██\n" +
+		"  Повторы      ▁▁▁▁▁▁█▆\n" +
+		"  Объём        ▁▁▁▁▁▁█▅\n" +
+		"  Время        ▁▁▁▁▁▁▆█\n"
 	if got := c.ok("week"); got != wantWeek {
 		t.Errorf("week:\n%s\nwant:\n%s", got, wantWeek)
 	}
@@ -926,5 +932,55 @@ func TestStreaksInCommands(t *testing.T) {
 	c.ok("delete", "-y", "4")
 	if got := c.ok("today"); strings.Contains(got, "Серия") {
 		t.Errorf("a broken run still shows:\n%s", got)
+	}
+}
+
+func TestTrends(t *testing.T) {
+	c := newCLI(t)
+
+	// One week of data is not a trend yet.
+	c.ok("add", "-d", "17.12", "махи", "16", "5x20")
+	if got := c.ok("week"); strings.Contains(got, "Динамика") {
+		t.Errorf("a trend from one week:\n%s", got)
+	}
+	if got := c.ok("records"); strings.Contains(got, "Динамика") {
+		t.Errorf("a trend in records from one week:\n%s", got)
+	}
+
+	// The 8 weeks start on 26.10 and end with the current one (14–20.12).
+	// 20.10 lies before the window and must not show.
+	c.ok("add", "-d", "20.10", "махи", "16", "5x20")
+	c.ok("add", "-d", "24.11", "махи", "16", "5x40")
+	c.ok("add", "-d", "08.12", "махи", "16", "5x10")
+	c.ok("add", "-d", "08.12", "планка", "4x60s")
+	c.ok("add", "-d", "10.12", "планка", "2x60s")
+	c.ok("add", "-d", "16.12", "планка", "60s")
+
+	wantWeek := "\nДинамика за 8 недель (новее справа)\n" +
+		"  Тренировки   ▁▁▁▁▅▁██\n" +
+		"  Повторы      ▁▁▁▁█▁▃▅\n" +
+		"  Объём        ▁▁▁▁█▁▃▅\n" +
+		"  Время        ▁▁▁▁▁▁█▃\n"
+	if got := c.ok("week"); !strings.HasSuffix(got, wantWeek) {
+		t.Errorf("week:\n%s\nwant the end:%s", got, wantWeek)
+	}
+
+	// Six months, July to December: one day in October, one in November and
+	// four in December.
+	wantMonth := "\nДинамика за 6 месяцев (новее справа)\n" +
+		"  Тренировки   ▁▁▁▃▃█\n"
+	if got := c.ok("month"); !strings.Contains(got, wantMonth) {
+		t.Errorf("month:\n%s\nwant it to contain:%s", got, wantMonth)
+	}
+
+	// Records: weekly repetitions of махи and weekly time of планка.
+	records := c.ok("records")
+	for _, want := range []string{
+		"  Динамика              ▁▁▁▁█▁▃▅       повторы по неделям, 8 недель\n",
+		"  Динамика     ▁▁▁▁▁▁█▃   время по неделям, 8 недель\n",
+	} {
+		if !strings.Contains(records, want) {
+			t.Errorf("records:\n%s\nwant it to contain:\n%s", records, want)
+		}
 	}
 }

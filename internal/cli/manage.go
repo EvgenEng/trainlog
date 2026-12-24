@@ -137,6 +137,7 @@ func confirm(in io.Reader, out io.Writer, question string) (bool, error) {
 
 func newEditCmd(s *session) *cobra.Command {
 	var day, note string
+	var light bool
 
 	cmd := &cobra.Command{
 		Use:   "edit <номер> [<упражнение> [вес] <подходы>]",
@@ -162,8 +163,8 @@ func newEditCmd(s *session) *cobra.Command {
 				return err
 			}
 			noteGiven := cmd.Flags().Changed("note")
-			if len(args) == 1 && day == "" && !noteGiven {
-				return errors.New("укажите новую запись, --date, --note или всё сразу")
+			if len(args) == 1 && day == "" && !noteGiven && !cmd.Flags().Changed("light") {
+				return errors.New("укажите новую запись, --date, --note, --light или всё сразу")
 			}
 
 			var e workout.Entry
@@ -200,6 +201,10 @@ func newEditCmd(s *session) *cobra.Command {
 				e = old.Entry
 			}
 			e.Note = old.Note
+			e.Light = old.Light
+			if cmd.Flags().Changed("light") {
+				e.Light = light
+			}
 			if noteGiven {
 				if e.Note, err = workout.CleanNote(note); err != nil {
 					return err
@@ -219,6 +224,7 @@ func newEditCmd(s *session) *cobra.Command {
 	}
 	cmd.Flags().VarP(namedString{&day, "date"}, "date", "d", "новый день тренировки: вчера, 18.12, 2026-12-18")
 	cmd.Flags().VarP(namedString{&note, "text"}, "note", "m", "новая заметка; пустая убирает заметку")
+	cmd.Flags().BoolVar(&light, "light", false, "отметить запись как лёгкую (--light=false снимает отметку)")
 
 	return cmd
 }

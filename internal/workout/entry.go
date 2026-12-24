@@ -26,6 +26,9 @@ type Entry struct {
 	Sets     []Set
 	// Note is an optional remark about the entry: "тяжело, плохо спал".
 	Note string
+	// Light marks a recovery workout. It keeps the streak going but is not
+	// counted as load when deciding whether a day off is due.
+	Light bool
 }
 
 // Timed reports whether the entry is measured in time. The parser

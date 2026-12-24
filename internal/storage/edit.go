@@ -86,8 +86,8 @@ func (s *Store) Update(ctx context.Context, id int64, date workout.Date, e worko
 		return Record{}, Record{}, fmt.Errorf("update entry: %w", err)
 	}
 	_, err = tx.ExecContext(ctx, `
-		UPDATE entries SET exercise_id = ?, performed_on = ?, weight_g = ?, note = ? WHERE id = ?`,
-		newExercise, date.String(), int64(e.Weight), e.Note, id,
+		UPDATE entries SET exercise_id = ?, performed_on = ?, weight_g = ?, note = ?, light = ? WHERE id = ?`,
+		newExercise, date.String(), int64(e.Weight), e.Note, e.Light, id,
 	)
 	if err != nil {
 		return Record{}, Record{}, fmt.Errorf("update entry: %w", err)

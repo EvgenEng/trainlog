@@ -40,8 +40,8 @@ func (s *Store) Add(ctx context.Context, date workout.Date, e workout.Entry) (Re
 	}
 
 	res, err := tx.ExecContext(ctx, `
-		INSERT INTO entries (exercise_id, performed_on, logged_at, weight_g, note) VALUES (?, ?, ?, ?, ?)`,
-		exerciseID, date.String(), now.Format(timestampLayout), int64(e.Weight), e.Note,
+		INSERT INTO entries (exercise_id, performed_on, logged_at, weight_g, note, light) VALUES (?, ?, ?, ?, ?, ?)`,
+		exerciseID, date.String(), now.Format(timestampLayout), int64(e.Weight), e.Note, e.Light,
 	)
 	if err != nil {
 		return Record{}, fmt.Errorf("add entry: %w", err)
@@ -108,7 +108,7 @@ func (s *Store) Entries(ctx context.Context, from, to workout.Date) ([]Record, e
 
 // selectRecord lists the columns that scanRecord expects, in order.
 const selectRecord = `
-	SELECT e.id, e.exercise_id, e.performed_on, e.logged_at, e.weight_g, e.note, x.name
+	SELECT e.id, e.exercise_id, e.performed_on, e.logged_at, e.weight_g, e.note, e.light, x.name
 	FROM entries e
 	JOIN exercises x ON x.id = e.exercise_id`
 
@@ -118,7 +118,7 @@ func scanRecord(row interface{ Scan(...any) error }) (r Record, exerciseID int64
 		performedOn, ts string
 		weight          int64
 	)
-	if err := row.Scan(&r.ID, &exerciseID, &performedOn, &ts, &weight, &r.Note, &r.Exercise); err != nil {
+	if err := row.Scan(&r.ID, &exerciseID, &performedOn, &ts, &weight, &r.Note, &r.Light, &r.Exercise); err != nil {
 		return Record{}, 0, err
 	}
 	if r.Date, err = workout.ParseDate(performedOn); err != nil {

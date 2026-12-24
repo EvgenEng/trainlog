@@ -32,10 +32,10 @@ func TestWriteCSVExcel(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := "\uFEFF" +
-		"Дата;Упражнение;Вес, кг;Подходы;Число подходов;Повторы;Время, с;Объём, кг;Заметка\r\n" +
-		"2026-12-19;махи;16,5;2x20;2;40;;660;\r\n" +
-		"2026-12-19;отжимания;;20+18;2;38;;;\r\n" +
-		"2026-12-19;планка;;30s+45s;2;;75;;\r\n"
+		"Дата;Упражнение;Вес, кг;Подходы;Число подходов;Повторы;Время, с;Объём, кг;Заметка;Лёгкая\r\n" +
+		"2026-12-19;махи;16,5;2x20;2;40;;660;;\r\n" +
+		"2026-12-19;отжимания;;20+18;2;38;;;;\r\n" +
+		"2026-12-19;планка;;30s+45s;2;;75;;;\r\n"
 	if n != 3 || buf.String() != want {
 		t.Errorf("rows = %d, output:\n%q\nwant:\n%q", n, buf.String(), want)
 	}
@@ -46,10 +46,10 @@ func TestWriteCSVStandard(t *testing.T) {
 	if _, err := WriteCSV(&buf, items(t), Options{Dialect: Standard}); err != nil {
 		t.Fatal(err)
 	}
-	want := "date,exercise,weight_kg,sets,set_count,reps,duration_s,volume_kg,note\n" +
-		"2026-12-19,махи,16.5,2x20,2,40,,660,\n" +
-		"2026-12-19,отжимания,,20+18,2,38,,,\n" +
-		"2026-12-19,планка,,30s+45s,2,,75,,\n"
+	want := "date,exercise,weight_kg,sets,set_count,reps,duration_s,volume_kg,note,light\n" +
+		"2026-12-19,махи,16.5,2x20,2,40,,660,,false\n" +
+		"2026-12-19,отжимания,,20+18,2,38,,,,false\n" +
+		"2026-12-19,планка,,30s+45s,2,,75,,,false\n"
 	if buf.String() != want {
 		t.Errorf("output:\n%q\nwant:\n%q", buf.String(), want)
 	}
@@ -150,7 +150,7 @@ func TestWriteCSVNote(t *testing.T) {
 		if _, err := WriteCSV(&buf, []workout.Dated{{Date: day, Entry: e}}, Options{Dialect: Standard}); err != nil {
 			t.Fatal(err)
 		}
-		if !strings.HasSuffix(buf.String(), ","+want+"\n") {
+		if !strings.HasSuffix(buf.String(), ","+want+",false\n") {
 			t.Errorf("note %q: %q does not end with the note cell %s", note, buf.String(), want)
 		}
 	}
@@ -161,7 +161,25 @@ func TestWriteCSVNote(t *testing.T) {
 	if _, err := WriteCSV(&buf, []workout.Dated{{Date: day, Entry: e}}, Options{Dialect: Excel}); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasSuffix(buf.String(), ";'=SUM(A1)\r\n") {
+	if !strings.HasSuffix(buf.String(), ";'=SUM(A1);\r\n") {
 		t.Errorf("formula in a note was not neutralized: %q", buf.String())
+	}
+}
+
+func TestWriteCSVLight(t *testing.T) {
+	day := workout.Date{Year: 2026, Month: time.December, Day: 19}
+	e, err := workout.ParseLine("растяжка 20м")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.Light = true
+	for dialect, want := range map[Dialect]string{Excel: ";да\r\n", Standard: ",true\n"} {
+		var buf bytes.Buffer
+		if _, err := WriteCSV(&buf, []workout.Dated{{Date: day, Entry: e}}, Options{Dialect: dialect}); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasSuffix(buf.String(), want) {
+			t.Errorf("dialect %v: %q does not end with %q", dialect, buf.String(), want)
+		}
 	}
 }

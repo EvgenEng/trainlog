@@ -46,6 +46,7 @@ var (
 		{"Время, с", "duration_s"},
 		{"Объём, кг", "volume_kg"},
 		{"Заметка", "note"},
+		{"Лёгкая", "light"},
 	}
 	setColumns = []column{
 		{"Дата", "date"},
@@ -130,6 +131,7 @@ func (f formatter) entryRow(it workout.Dated) []string {
 		duration,
 		f.weight(e.Volume()),
 		f.text(e.Note),
+		f.flag(e.Light),
 	}
 }
 
@@ -178,4 +180,19 @@ func (f formatter) text(s string) string {
 
 func seconds(d time.Duration) string {
 	return strconv.FormatInt(int64(d/time.Second), 10)
+}
+
+// flag renders a yes/no column: "да" or an empty cell for Excel, which keeps
+// the common case quiet, and "true" or "false" for scripts.
+func (f formatter) flag(b bool) string {
+	switch {
+	case f.excel && b:
+		return "да"
+	case f.excel:
+		return ""
+	case b:
+		return "true"
+	default:
+		return "false"
+	}
 }

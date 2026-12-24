@@ -3,25 +3,32 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/spf13/cobra"
 
+	"github.com/EvgenEng/trainlog/internal/timer"
 	"github.com/EvgenEng/trainlog/internal/workout"
 )
 
 func newAddCmd(s *session) *cobra.Command {
-	var day, note string
+	var day, note, rest string
+	var silent bool
 
 	cmd := &cobra.Command{
 		Use:     "add <упражнение> [вес] <подходы>",
 		Aliases: []string{"a"},
 		Short:   "Записать упражнение",
 		Long: `Записывает упражнение в дневник. Формат тот же, что у check:
-подходы 5x20, 20+18+15 или 20; время 3x60s; вес перед подходами.`,
+подходы 5x20, 20+18+15 или 20; время 3x60s; вес перед подходами.
+
+С --rest после записи сразу запускается таймер отдыха (Ctrl+C его останавливает,
+запись при этом остаётся).`,
 		Example: `  trainlog add махи 16 5x20
   trainlog add отжимания 20+18+15
   trainlog add планка 3x60s --date вчера
-  trainlog add махи 16 5x20 --note "тяжело, плохо спал"`,
+  trainlog add махи 16 5x20 --note "тяжело, плохо спал"
+  trainlog add махи 16 5x20 --rest 90s`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			today := s.today()
 			date, err := parseDay(day, today)
@@ -38,6 +45,14 @@ func newAddCmd(s *session) *cobra.Command {
 			}
 			if e.Note, err = workout.CleanNote(note); err != nil {
 				return err
+			}
+			// Check the rest before recording, so that a typo in it does not
+			// leave the entry saved and the command failed.
+			var restLength time.Duration
+			if rest != "" {
+				if restLength, err = timer.ParseLength(rest); err != nil {
+					return fmt.Errorf("--rest: %w", err)
+				}
 			}
 
 			store, err := s.openStore(cmd.Context())
@@ -69,14 +84,22 @@ func newAddCmd(s *session) *cobra.Command {
 				}
 			}
 			if hint := typoHint(rec.Exercise, known); hint != "" {
-				_, err = fmt.Fprintln(out, hint)
+				if _, err := fmt.Fprintln(out, hint); err != nil {
+					return err
+				}
 			}
-			return err
+			if restLength > 0 {
+				return s.countdown(cmd.Context(), out, timer.Rest(restLength), !silent)
+			}
+			return nil
 		},
 	}
 	cmd.Flags().VarP(namedString{&day, "date"}, "date", "d", "день тренировки: вчера, 18.12, 2026-12-18 (по умолчанию сегодня)")
 
 	cmd.Flags().VarP(namedString{&note, "text"}, "note", "m", "заметка к записи, до 200 символов: \"тяжело, плохо спал\"")
+
+	cmd.Flags().Var(namedString{&rest, "время"}, "rest", "запустить таймер отдыха после записи: 90s, 1:30")
+	cmd.Flags().BoolVar(&silent, "silent", false, "таймер без звукового сигнала")
 
 	return cmd
 }

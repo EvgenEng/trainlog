@@ -106,10 +106,12 @@ func TestAddWithRest(t *testing.T) {
 func TestAddWithRestInterrupted(t *testing.T) {
 	c := quick(t)
 	ctx, cancel := context.WithCancel(context.Background())
-	time.AfterFunc(50*time.Millisecond, cancel)
+	defer cancel()
 
-	var out, errOut bytes.Buffer
-	code := run(ctx, c.app, []string{"add", "махи", "16", "5x20", "--rest", "1h"}, strings.NewReader(""), &out, &errOut)
+	// Interrupt as soon as the rest has started: a fixed delay is flaky on slow machines.
+	out := &cancelOnWrite{marker: "Отдых: 1 ч", cancel: cancel}
+	var errOut bytes.Buffer
+	code := run(ctx, c.app, []string{"add", "махи", "16", "5x20", "--rest", "1h"}, strings.NewReader(""), out, &errOut)
 	if code != 0 || !strings.HasSuffix(out.String(), "Отдых: 1 ч\nТаймер остановлен.\n") {
 		t.Errorf("code = %d, output = %q, stderr = %q", code, out.String(), errOut.String())
 	}
@@ -117,6 +119,21 @@ func TestAddWithRestInterrupted(t *testing.T) {
 	if got := c.ok("today"); !strings.Contains(got, "махи") {
 		t.Errorf("the entry is gone:\n%s", got)
 	}
+}
+
+// cancelOnWrite collects what is written and calls cancel once the marker has been seen.
+type cancelOnWrite struct {
+	bytes.Buffer
+	marker string
+	cancel func()
+}
+
+func (w *cancelOnWrite) Write(p []byte) (int, error) {
+	n, err := w.Buffer.Write(p)
+	if strings.Contains(w.String(), w.marker) {
+		w.cancel()
+	}
+	return n, err
 }
 
 func TestTermDisplayRedrawsInPlace(t *testing.T) {

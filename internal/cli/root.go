@@ -23,6 +23,9 @@ const dbEnv = "TRAINLOG_DB"
 type app struct {
 	now    func() time.Time
 	getenv func(string) string
+	// tick is how often a running timer redraws itself; zero means the
+	// default. Tests make it short.
+	tick time.Duration
 }
 
 // session holds the state of one command-line invocation, such as global
@@ -115,6 +118,7 @@ func newRootCmd(s *session) *cobra.Command {
 		newRenameCmd(s),
 		newExportCmd(s),
 		newBackupCmd(s),
+		newTimerCmd(s),
 		newEditCmd(s),
 		newDeleteCmd(s),
 		newUndoCmd(s),

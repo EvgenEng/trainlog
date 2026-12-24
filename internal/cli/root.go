@@ -119,6 +119,7 @@ func newRootCmd(s *session) *cobra.Command {
 		newExportCmd(s),
 		newBackupCmd(s),
 		newTimerCmd(s),
+		newGoalCmd(s),
 		newEditCmd(s),
 		newDeleteCmd(s),
 		newUndoCmd(s),

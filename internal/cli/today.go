@@ -52,6 +52,18 @@ func newTodayCmd(s *session) *cobra.Command {
 				if streak, err = currentStreak(cmd.Context(), store, today); err != nil {
 					return err
 				}
+				if s.hintsOn() {
+					recent, err := recent(cmd.Context(), store, today)
+					if err != nil {
+						return err
+					}
+					if hint := recoveryHint(recent, today); len(hint) > 0 {
+						if streak != "" {
+							streak += "\n"
+						}
+						streak += "\n" + strings.Join(hint, "\n")
+					}
+				}
 			}
 			return printDay(cmd.OutOrStdout(), date, today, records, ids, streak)
 		},
@@ -134,6 +146,11 @@ func writeEntries(w io.Writer, records []storage.Record, ids bool) error {
 	for i, r := range records {
 		if _, err := io.WriteString(w, lines[i]); err != nil {
 			return err
+		}
+		if r.Light {
+			if _, err := io.WriteString(w, "    ↳ лёгкая\n"); err != nil {
+				return err
+			}
 		}
 		if r.Note != "" {
 			if _, err := fmt.Fprintf(w, "    ↳ %s\n", r.Note); err != nil {

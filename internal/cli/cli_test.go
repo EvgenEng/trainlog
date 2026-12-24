@@ -22,6 +22,7 @@ var fixedNow = time.Date(2026, 12, 19, 18, 0, 0, 0, time.UTC)
 type cli struct {
 	t   *testing.T
 	app *app
+	env map[string]string
 }
 
 // newCLI returns a harness with a fixed clock and a fresh database in a
@@ -30,7 +31,7 @@ func newCLI(t *testing.T) *cli {
 	t.Helper()
 	db := filepath.Join(t.TempDir(), "trainlog.db")
 	env := map[string]string{dbEnv: db}
-	return &cli{t: t, app: &app{
+	return &cli{t: t, env: env, app: &app{
 		now:    func() time.Time { return fixedNow },
 		getenv: func(k string) string { return env[k] },
 	}}
@@ -896,6 +897,7 @@ func TestStreakLine(t *testing.T) {
 
 func TestStreaksInCommands(t *testing.T) {
 	c := newCLI(t)
+	c.env[hintsEnv] = "off" // this test is about the streak, not about rest days
 	for _, day := range []string{"15.12", "16.12", "17.12", "18.12"} {
 		c.ok("add", "-d", day, "махи", "16", "5x20")
 	}

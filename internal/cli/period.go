@@ -25,6 +25,8 @@ type periodKind struct {
 	// that many of them: "8 недель".
 	trend     int
 	trendName func(n int) string
+	// goals says that the current period shows the weekly goals.
+	goals bool
 }
 
 var weekKind = periodKind{
@@ -34,6 +36,7 @@ var weekKind = periodKind{
 	example: `  trainlog week
   trainlog week --date 01.12`,
 	of:    stats.Week,
+	goals: true,
 	trend: 8,
 	trendName: func(n int) string {
 		return countOf(n, "неделя", "недели", "недель")
@@ -118,8 +121,21 @@ func newPeriodCmd(s *session, kind periodKind) *cobra.Command {
 			items := dated(records)
 
 			var extra []string
+			if kind.goals && cur.Contains(today) {
+				goals, err := store.Goals(cmd.Context())
+				if err != nil {
+					return err
+				}
+				if len(goals) > 0 {
+					extra = append(extra, "Цели на неделю")
+					extra = append(extra, goalTable(stats.WeekProgress(goals, items, cur), today, cur)...)
+				}
+			}
 			series := stats.Series(items, cur, kind.trend, before)
 			if stats.ActivePeriods(series) >= 2 {
+				if len(extra) > 0 {
+					extra = append(extra, "")
+				}
 				extra = append(extra, trendLines(series, kind.trendName(kind.trend))...)
 			}
 			if cur.Contains(today) {

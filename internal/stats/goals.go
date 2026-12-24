@@ -1,6 +1,8 @@
 package stats
 
 import (
+	"time"
+
 	"github.com/EvgenEng/trainlog/internal/workout"
 )
 
@@ -51,20 +53,8 @@ func WeekProgress(goals []workout.Goal, items []workout.Dated, week Period) []Pr
 		if !it.Light {
 			days[it.Date] = struct{}{}
 		}
-		key := workout.ExerciseKey(it.Exercise)
 		for i := range progress {
-			g := &progress[i]
-			if g.Kind == workout.GoalDays || workout.ExerciseKey(g.Exercise) != key {
-				continue
-			}
-			switch g.Kind {
-			case workout.GoalReps:
-				g.Done += int64(it.TotalReps())
-			case workout.GoalVolume:
-				g.Done += int64(it.Volume())
-			case workout.GoalTime:
-				g.Done += int64(it.TotalDuration().Seconds())
-			}
+			progress[i].Done += Contribution(progress[i].Goal, it.Entry)
 		}
 	}
 	for i := range progress {
@@ -73,4 +63,21 @@ func WeekProgress(goals []workout.Goal, items []workout.Dated, week Period) []Pr
 		}
 	}
 	return progress
+}
+
+// Contribution is how much e adds to g, in the units of g.Target. It is zero
+// for other exercises and for the goal of days, which counts days, not entries.
+func Contribution(g workout.Goal, e workout.Entry) int64 {
+	if g.Kind == workout.GoalDays || workout.ExerciseKey(g.Exercise) != workout.ExerciseKey(e.Exercise) {
+		return 0
+	}
+	switch g.Kind {
+	case workout.GoalReps:
+		return int64(e.TotalReps())
+	case workout.GoalVolume:
+		return int64(e.Volume())
+	case workout.GoalTime:
+		return int64(e.TotalDuration() / time.Second)
+	}
+	return 0
 }
